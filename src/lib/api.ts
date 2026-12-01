@@ -1,0 +1,329 @@
+import type {
+  AndroidFileEntry,
+  AppCategory,
+  AppFilterStatus,
+  AuthStatusResponse,
+  ChildDevice,
+  FamilyPolicySnapshot,
+} from '../types/parental';
+
+async function requestJson<T>(
+  url: string,
+  options: RequestInit = {},
+  token?: string | null
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(url, { ...options, headers });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Szerverhiba (${res.status})`);
+  }
+  return data;
+}
+
+export function fetchAuthStatus(token: string | null): Promise<AuthStatusResponse> {
+  return requestJson<AuthStatusResponse>('/api/auth/status', { method: 'GET' }, token);
+}
+
+export function setupInitialPinApi(payload: {
+  pin: string;
+  name?: string;
+  email?: string;
+}): Promise<{ token: string }> {
+  return requestJson<{ token: string }>('/api/auth/setup-pin', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginWithPinApi(pin: string): Promise<{ token: string }> {
+  return requestJson<{ token: string }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ pin }),
+  });
+}
+
+export function changePinApi(
+  token: string,
+  currentPin: string,
+  newPin: string
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    '/api/pin/change',
+    {
+      method: 'POST',
+      body: JSON.stringify({ currentPin, newPin }),
+    },
+    token
+  );
+}
+
+export function fetchFamilyState(): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>('/api/device/state', { method: 'GET' });
+}
+
+export function addChildDeviceApi(
+  token: string,
+  payload: {
+    childName: string;
+    deviceName: string;
+    deviceModel?: string;
+    dailyScreenTimeLimitMinutes?: number;
+  }
+): Promise<{ device: ChildDevice; snapshot: FamilyPolicySnapshot }> {
+  return requestJson(
+    '/api/devices',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export function deleteChildDeviceApi(
+  token: string,
+  deviceId: string
+): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>(
+    `/api/devices/${encodeURIComponent(deviceId)}`,
+    { method: 'DELETE' },
+    token
+  );
+}
+
+export function triggerRemoteLockApi(
+  token: string,
+  deviceId: string | 'ALL',
+  durationMinutes: number | null,
+  reason?: string
+): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>(
+    '/api/remote-lock',
+    {
+      method: 'POST',
+      body: JSON.stringify({ deviceId, durationMinutes, reason }),
+    },
+    token
+  );
+}
+
+export function clearRemoteLockApi(
+  token: string,
+  deviceId: string | 'ALL'
+): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>(
+    '/api/remote-unlock',
+    {
+      method: 'POST',
+      body: JSON.stringify({ deviceId }),
+    },
+    token
+  );
+}
+
+export function updateRulesApi(
+  token: string,
+  deviceId: string,
+  payload: {
+    childName?: string;
+    deviceName?: string;
+    dailyScreenTimeLimitMinutes?: number;
+    bedtimeEnabled?: boolean;
+    bedtimeStart?: string;
+    bedtimeEnd?: string;
+    defaultLockDurationMinutes?: number;
+    lockReason?: string;
+  }
+): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>(
+    `/api/devices/${encodeURIComponent(deviceId)}/rules`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export function resetUsageCountersApi(
+  token: string,
+  deviceId: string
+): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>(
+    `/api/devices/${encodeURIComponent(deviceId)}/reset-usage`,
+    { method: 'POST' },
+    token
+  );
+}
+
+export function updateAppRuleApi(
+  token: string,
+  deviceId: string,
+  appId: string,
+  updates: { status?: AppFilterStatus; dailyLimitMinutes?: number }
+): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>(
+    `/api/devices/${encodeURIComponent(deviceId)}/apps/${encodeURIComponent(appId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    },
+    token
+  );
+}
+
+export function addAppRuleApi(
+  token: string,
+  deviceId: string,
+  payload: {
+    appName: string;
+    packageName: string;
+    category: AppCategory;
+    status: AppFilterStatus;
+    dailyLimitMinutes: number;
+  }
+): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>(
+    `/api/devices/${encodeURIComponent(deviceId)}/apps`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export function deleteAppRuleApi(
+  token: string,
+  deviceId: string,
+  appId: string
+): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>(
+    `/api/devices/${encodeURIComponent(deviceId)}/apps/${encodeURIComponent(appId)}`,
+    { method: 'DELETE' },
+    token
+  );
+}
+
+export function pairChildDeviceApi(
+  pairingCode: string,
+  deviceModel?: string
+): Promise<{ device: ChildDevice; snapshot: FamilyPolicySnapshot }> {
+  return requestJson('/api/device/pair', {
+    method: 'POST',
+    body: JSON.stringify({ pairingCode, deviceModel }),
+  });
+}
+
+export function childDeviceTickApi(
+  deviceId: string,
+  minutes: number,
+  packageName?: string
+): Promise<{
+  allowed: boolean;
+  blockReason: string | null;
+  device: ChildDevice;
+  snapshot: FamilyPolicySnapshot;
+}> {
+  return requestJson('/api/device/tick', {
+    method: 'POST',
+    body: JSON.stringify({ deviceId, minutes, packageName }),
+  });
+}
+
+export function childPinUnlockApi(
+  deviceId: string,
+  pin: string
+): Promise<{ ok: boolean; snapshot: FamilyPolicySnapshot }> {
+  return requestJson('/api/device/child-unlock', {
+    method: 'POST',
+    body: JSON.stringify({ deviceId, pin }),
+  });
+}
+
+export function fetchApkConfigApi(): Promise<{ apkDownloadUrl: string | null }> {
+  return requestJson('/api/apk-config', { method: 'GET' });
+}
+
+export function updateApkConfigApi(
+  token: string,
+  apkDownloadUrl: string
+): Promise<{ apkDownloadUrl: string | null }> {
+  return requestJson(
+    '/api/apk-config',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ apkDownloadUrl }),
+    },
+    token
+  );
+}
+
+export function fetchAndroidFilesApi(): Promise<{
+  serverUrl: string;
+  apkDownloadUrl: string | null;
+  files: AndroidFileEntry[];
+}> {
+  return requestJson('/api/android-files', { method: 'GET' });
+}
+
+export function connectPolicySocket(
+  onSnapshot: (snapshot: FamilyPolicySnapshot) => void,
+  onStatusChange?: (connected: boolean) => void
+): () => void {
+  let active = true;
+  let ws: WebSocket | null = null;
+  let retryTimer: number | null = null;
+
+  const connect = () => {
+    if (!active) return;
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+
+    ws.onopen = () => {
+      onStatusChange?.(true);
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data) as {
+          event: string;
+          payload: FamilyPolicySnapshot;
+        };
+        if (msg.payload && (msg.event === 'policy:init' || msg.event === 'policy:updated')) {
+          onSnapshot(msg.payload);
+        }
+      } catch {
+        // Ignore malformed frames
+      }
+    };
+
+    ws.onclose = () => {
+      onStatusChange?.(false);
+      if (active) {
+        retryTimer = window.setTimeout(connect, 2500);
+      }
+    };
+
+    ws.onerror = () => {
+      ws?.close();
+    };
+  };
+
+  connect();
+
+  return () => {
+    active = false;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+    }
+    ws?.close();
+  };
+}

@@ -1,0 +1,414 @@
+import React, { useState } from 'react';
+import { ChevronDown, ChevronUp, Plus, Search, Trash2 } from 'lucide-react';
+import type {
+  AppCategory,
+  AppFilterStatus,
+  ChildDevice,
+  FamilyPolicySnapshot,
+} from '../types/parental';
+import { addAppRuleApi, deleteAppRuleApi, updateAppRuleApi } from '../lib/api';
+
+interface AppFilterPanelProps {
+  token: string;
+  device: ChildDevice;
+  onFamilyChange: (next: FamilyPolicySnapshot) => void;
+}
+
+const CATEGORIES: AppCategory[] = [
+  'Közösségi',
+  'Kommunikáció',
+  'Videó',
+  'Zene',
+  'Játék',
+  'Tanulás',
+  'Böngésző',
+  'Egyéb',
+];
+
+export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
+  token,
+  device,
+  onFamilyChange,
+}) => {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | AppFilterStatus>('all');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [showAddCustom, setShowAddCustom] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newPackage, setNewPackage] = useState('');
+  const [newCategory, setNewCategory] = useState<AppCategory>('Játék');
+  const [newStatus, setNewStatus] = useState<AppFilterStatus>('blocked');
+  const [newLimit, setNewLimit] = useState('30');
+  const [adding, setAdding] = useState(false);
+
+  const filteredApps = device.apps.filter((app) => {
+    const matchesStatus = statusFilter === 'all' || app.status === statusFilter;
+    const q = search.trim().toLowerCase();
+    const matchesQuery =
+      q.length === 0 ||
+      app.appName.toLowerCase().includes(q) ||
+      app.category.toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
+
+  const handleStatusChange = async (appId: string, status: AppFilterStatus) => {
+    setError(null);
+    setBusyId(appId);
+    try {
+      const current = device.apps.find((a) => a.id === appId);
+      const updated = await updateAppRuleApi(token, device.id, appId, {
+        status,
+        dailyLimitMinutes:
+          status === 'limited' && (!current || current.dailyLimitMinutes === 0)
+            ? 30
+            : current?.dailyLimitMinutes,
+      });
+      onFamilyChange(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Nem sikerült a módosítás mentése.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleLimitChange = async (appId: string, minutes: number) => {
+    setError(null);
+    setBusyId(appId);
+    try {
+      const updated = await updateAppRuleApi(token, device.id, appId, {
+        dailyLimitMinutes: minutes,
+      });
+      onFamilyChange(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Nem sikerült a napi időkorlát mentése.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (appId: string) => {
+    setError(null);
+    setBusyId(appId);
+    try {
+      const updated = await deleteAppRuleApi(token, device.id, appId);
+      onFamilyChange(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Nem sikerült az alkalmazás eltávolítása.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAddApp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setAdding(true);
+    try {
+      const updated = await addAppRuleApi(token, device.id, {
+        appName: newName,
+        packageName: newPackage,
+        category: newCategory,
+        status: newStatus,
+        dailyLimitMinutes: Number(newLimit) || 30,
+      });
+      onFamilyChange(updated);
+      setNewName('');
+      setNewPackage('');
+      setShowAddCustom(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Hiba az alkalmazás hozzáadásakor.');
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="p-6 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900">
+              Alkalmazások engedélyezése és tiltása — {device.childName}
+            </h2>
+            <p className="text-sm text-slate-500 mt-0.5">
+              Egy kattintással eldöntheti, hogy melyik alkalmazást használhatja a gyermeke, vagy
+              hány percig engedélyezi naponta.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Alkalmazás keresése..."
+                className="pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg w-56 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              {(
+                [
+                  { id: 'all', label: 'Összes' },
+                  { id: 'allowed', label: 'Engedélyezve' },
+                  { id: 'limited', label: 'Napi limit' },
+                  { id: 'blocked', label: 'Tiltva' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    statusFilter === tab.id
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mx-6 mt-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-2.5"
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                <th className="py-3 px-6">Alkalmazás</th>
+                <th className="py-3 px-4">Típus</th>
+                <th className="py-3 px-4 text-right">Mai használat</th>
+                <th className="py-3 px-4">Napi időkorlát</th>
+                <th className="py-3 px-4">Engedély vagy tiltás</th>
+                <th className="py-3 px-6 text-right">Eltávolítás</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filteredApps.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 px-6 text-center text-slate-500">
+                    Nincs a keresésnek megfelelő alkalmazás.
+                  </td>
+                </tr>
+              ) : (
+                filteredApps.map((app) => (
+                  <tr key={app.id} className="hover:bg-slate-50/70">
+                    <td className="py-3 px-6 font-medium text-slate-900">{app.appName}</td>
+                    <td className="py-3 px-4 text-slate-600">{app.category}</td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800">
+                      {app.status === 'limited'
+                        ? `${app.usedMinutesToday} / ${app.dailyLimitMinutes} perc`
+                        : `${app.usedMinutesToday} perc`}
+                    </td>
+                    <td className="py-3 px-4">
+                      {app.status === 'limited' ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={5}
+                            max={480}
+                            step={5}
+                            disabled={busyId === app.id}
+                            defaultValue={app.dailyLimitMinutes || 30}
+                            onBlur={(e) => {
+                              const val = Number(e.target.value);
+                              if (Number.isFinite(val) && val !== app.dailyLimitMinutes) {
+                                handleLimitChange(app.id, val);
+                              }
+                            }}
+                            className="w-20 px-2.5 py-1 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                          <span className="text-xs text-slate-500">perc</span>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                        <button
+                          type="button"
+                          disabled={busyId === app.id}
+                          onClick={() => handleStatusChange(app.id, 'allowed')}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                            app.status === 'allowed'
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Engedélyezve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === app.id}
+                          onClick={() => handleStatusChange(app.id, 'limited')}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                            app.status === 'limited'
+                              ? 'bg-amber-600 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Napi limit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === app.id}
+                          onClick={() => handleStatusChange(app.id, 'blocked')}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                            app.status === 'blocked'
+                              ? 'bg-red-600 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Tiltva
+                        </button>
+                      </div>
+                    </td>
+                    <td className="py-3 px-6 text-right">
+                      <button
+                        type="button"
+                        disabled={busyId === app.id}
+                        onClick={() => handleDelete(app.id)}
+                        aria-label={`${app.appName} eltávolítása`}
+                        className="p-2 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Collapsible Add Extra App */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowAddCustom((prev) => !prev)}
+          className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-slate-50 transition-colors"
+        >
+          <div>
+            <div className="text-sm font-semibold text-slate-900">
+              Hiányzik egy alkalmazás a listából?
+            </div>
+            <div className="text-xs text-slate-500">
+              Itt tud további játékot vagy programot felvenni {device.childName} telefonjához.
+            </div>
+          </div>
+          {showAddCustom ? (
+            <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+          )}
+        </button>
+
+        {showAddCustom && (
+          <form
+            onSubmit={handleAddApp}
+            className="px-6 pb-6 pt-4 border-t border-slate-200 grid grid-cols-1 md:grid-cols-6 gap-4 items-end"
+          >
+            <div className="md:col-span-1">
+              <label htmlFor="new-app-name" className="block text-xs font-medium text-slate-600 mb-1">
+                Alkalmazás neve
+              </label>
+              <input
+                id="new-app-name"
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Pl. Brawl Stars"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label htmlFor="new-app-pkg" className="block text-xs font-medium text-slate-600 mb-1">
+                Telefonos azonosító (pl. a Google Play link végéről)
+              </label>
+              <input
+                id="new-app-pkg"
+                type="text"
+                required
+                value={newPackage}
+                onChange={(e) => setNewPackage(e.target.value)}
+                placeholder="pl. com.example.jatek"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+            <div>
+              <label htmlFor="new-app-cat" className="block text-xs font-medium text-slate-600 mb-1">
+                Típus
+              </label>
+              <select
+                id="new-app-cat"
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value as AppCategory)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                {CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="new-app-status" className="block text-xs font-medium text-slate-600 mb-1">
+                Beállítás
+              </label>
+              <div className="flex gap-2">
+                <select
+                  id="new-app-status"
+                  value={newStatus}
+                  onChange={(e) => setNewStatus(e.target.value as AppFilterStatus)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="blocked">Tiltva</option>
+                  <option value="limited">Napi limit</option>
+                  <option value="allowed">Engedélyezve</option>
+                </select>
+                {newStatus === 'limited' && (
+                  <input
+                    type="number"
+                    min={5}
+                    max={480}
+                    value={newLimit}
+                    onChange={(e) => setNewLimit(e.target.value)}
+                    className="w-16 px-2 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg"
+                  />
+                )}
+              </div>
+            </div>
+            <div>
+              <button
+                type="submit"
+                disabled={adding}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                Hozzáadás
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+};

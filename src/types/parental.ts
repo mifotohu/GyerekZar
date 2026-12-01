@@ -1,0 +1,85 @@
+export type AppFilterStatus = 'allowed' | 'blocked' | 'limited';
+
+export type AppCategory =
+  | 'Közösségi'
+  | 'Játék'
+  | 'Videó'
+  | 'Zene'
+  | 'Tanulás'
+  | 'Kommunikáció'
+  | 'Böngésző'
+  | 'Egyéb';
+
+export interface AppRule {
+  id: string;
+  packageName: string;
+  appName: string;
+  category: AppCategory;
+  status: AppFilterStatus;
+  dailyLimitMinutes: number;
+  usedMinutesToday: number;
+}
+
+export interface ScheduleRule {
+  bedtimeEnabled: boolean;
+  bedtimeStart: string;
+  bedtimeEnd: string;
+  dailyScreenTimeLimitMinutes: number;
+  usedScreenTimeTodayMinutes: number;
+}
+
+export interface RemoteLockState {
+  isLocked: boolean;
+  lockedAt: number | null;
+  lockUntil: number | null;
+  durationMinutes: number | null;
+  reason: string;
+  defaultLockDurationMinutes: number;
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: number;
+  type: 'lock' | 'unlock' | 'rule_update' | 'app_blocked' | 'pin_change' | 'device_sync';
+  message: string;
+}
+
+export interface ChildDevice {
+  id: string;
+  pairingCode: string;
+  childName: string;
+  deviceName: string;
+  deviceModel: string;
+  androidVersion: string;
+  paired: boolean;
+  lastHeartbeatAt: number;
+  schedule: ScheduleRule;
+  remoteLock: RemoteLockState;
+  apps: AppRule[];
+  auditLog: AuditEvent[];
+}
+
+export interface ParentProfile {
+  name: string;
+  email: string;
+}
+
+export interface FamilyPolicySnapshot {
+  parent: ParentProfile | null;
+  devices: ChildDevice[];
+  serverTime: number;
+}
+
+export interface AuthStatusResponse {
+  pinConfigured: boolean;
+  usingEnvOverride: boolean;
+  authenticated: boolean;
+  parent: ParentProfile | null;
+}
+
+export interface AndroidFileEntry {
+  path: string;
+  language: 'kotlin' | 'xml' | 'gradle' | 'markdown';
+  description: string;
+  content: string;
+}
