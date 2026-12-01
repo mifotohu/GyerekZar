@@ -43,6 +43,15 @@ include(":app")
 `,
     },
     {
+      path: 'gradle.properties',
+      language: 'properties',
+      description: 'AndroidX és Gradle memória beállítások',
+      content: `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+android.nonTransitiveRClass=true
+`,
+    },
+    {
       path: 'build.gradle.kts',
       language: 'gradle',
       description: 'Gyökér Gradle build definíció',
@@ -88,7 +97,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            isMinifyEnabled = false
         }
     }
 
@@ -119,6 +128,13 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
+`,
+    },
+    {
+      path: 'app/proguard-rules.pro',
+      language: 'properties',
+      description: 'Kódtömörítési szabályok kiadási APK-hoz',
+      content: `-keep class hu.gyerekzar.parental.** { *; }
 `,
     },
     {
@@ -292,7 +308,7 @@ data class ParentalPolicy(
     }
 
     fun isPackageBlocked(packageName: String): String? {
-        if (packageName == "hu.gyerekzar.parental" || packageName == "com.android.systemui") {
+        if (packageName.startsWith("hu.gyerekzar.parental") || packageName == "com.android.systemui") {
             return null
         }
         val deviceReason = isDeviceBlockedNow()
@@ -422,13 +438,12 @@ object PolicyRepository {
       description: 'Android DevicePolicyManager vevő — hardveres zárolás aktiválása',
       content: `package hu.gyerekzar.parental
 
-import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 
-class DeviceAdminReceiver : DeviceAdminReceiver() {
+class DeviceAdminReceiver : android.app.admin.DeviceAdminReceiver() {
     companion object {
         fun componentName(context: Context): ComponentName =
             ComponentName(context, DeviceAdminReceiver::class.java)
@@ -901,6 +916,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9

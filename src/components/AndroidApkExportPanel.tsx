@@ -26,6 +26,54 @@ interface AndroidApkExportPanelProps {
   onOpenChildMode?: () => void;
 }
 
+const GITHUB_WORKFLOW_YAML = `name: Build GyerekZar Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate Android project
+        run: |
+          npm install --ignore-scripts
+          npx tsx scripts/export-android-project.ts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Build GyerekZar.apk
+        working-directory: android-dist
+        run: |
+          gradle assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../GyerekZar.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GyerekZar-APK
+          path: GyerekZar.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: GyerekZar Android APK
+          make_latest: true
+          files: GyerekZar.apk`;
+
 export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
   device,
   token = null,
@@ -48,6 +96,7 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedWorkflow, setCopiedWorkflow] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<'parent' | 'child' | 'apk' | null>(null);
 
   const parentUrl = window.location.origin;
@@ -447,18 +496,33 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-slate-700 leading-relaxed">
               <div className="p-4 bg-white border border-slate-200 rounded-xl space-y-2">
                 <div className="font-semibold text-slate-900">
-                  Miért nem kell Vercel?
+                  A) Ha ezt a projektet szinkronizálja a GitHubra (pl. mifotohu/GyerekZar)
                 </div>
-                <p>
-                  Ez a szülői weboldal már most élőben fut a felhőben, ezért nem kell Vercelre
-                  áttenni. A Vercel egyébként csak weboldalakat futtat, Android{' '}
-                  <span className="font-mono">.apk</span> fájlt nem tud legyártani.
-                </p>
+                <ol className="list-decimal list-inside space-y-1 text-slate-700">
+                  <li>
+                    Szinkronizálja a projektet a GitHubra (a biztonsági korlát miatt a{' '}
+                    <span className="font-mono">.github/workflows</span> fájlt egyszer a GitHub
+                    oldalán kell létrehozni).
+                  </li>
+                  <li>
+                    A GitHubon kattintson az <span className="font-medium">Add file → Create new file</span>{' '}
+                    menüre, írja be névnek:{' '}
+                    <span className="font-mono text-xs">.github/workflows/build-apk.yml</span>, és
+                    illessze be az alábbi gombbal kimásolható szöveget.
+                  </li>
+                  <li>
+                    Mentés után az <span className="font-medium">Actions</span> fülön 2 perc alatt
+                    elkészül a nyilvános letöltési link:{' '}
+                    <span className="font-mono text-xs break-all">
+                      https://github.com/mifotohu/GyerekZar/releases/latest/download/GyerekZar.apk
+                    </span>
+                  </li>
+                </ol>
               </div>
 
               <div className="p-4 bg-white border border-slate-200 rounded-xl space-y-2">
                 <div className="font-semibold text-slate-900">
-                  Így kapnak a szülők 1 kattintásos APK linket (egyszeri lépés)
+                  B) Ha csak a telefonos ZIP csomagot tölti fel
                 </div>
                 <ol className="list-decimal list-inside space-y-1 text-slate-700">
                   <li>
@@ -466,16 +530,11 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
                     csomagot és csomagolja ki.
                   </li>
                   <li>
-                    Töltse fel a kicsomagolt mappát egy új, nyilvános GitHub tárolóba.
+                    A kicsomagolt mappa tartalmát töltse fel egy nyilvános GitHub tárolóba.
                   </li>
                   <li>
-                    A GitHub 2 perc alatt automatikusan legyártja a{' '}
-                    <span className="font-mono">GyerekZar.apk</span> fájlt és kiad hozzá egy
-                    nyilvános linket (
-                    <span className="font-mono text-xs break-all">
-                      https://github.com/NEV/REPO/releases/latest/download/GyerekZar.apk
-                    </span>
-                    ).
+                    A GitHub 2 perc alatt automatikusan kiadja ugyanebben a formában a kész{' '}
+                    <span className="font-mono">GyerekZar.apk</span> letöltési linket.
                   </li>
                 </ol>
               </div>
@@ -490,6 +549,25 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
                 <Download className="w-4 h-4" />
                 Android projekt csomag letöltése (.zip)
               </a>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(GITHUB_WORKFLOW_YAML);
+                  setCopiedWorkflow(true);
+                  window.setTimeout(() => setCopiedWorkflow(false), 2000);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-900 text-sm font-medium rounded-lg transition-colors"
+              >
+                {copiedWorkflow ? (
+                  <Check className="w-4 h-4 text-emerald-700" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+                {copiedWorkflow
+                  ? 'Workflow kimásolva!'
+                  : 'GitHub build-apk.yml szöveg másolása'}
+              </button>
             </div>
 
             {token ? (
@@ -497,20 +575,33 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
                 onSubmit={handleSaveApkUrl}
                 className="p-4 bg-white border border-slate-200 rounded-xl space-y-3"
               >
-                <label className="block text-sm font-semibold text-slate-900">
-                  Kész GyerekZar.apk közvetlen letöltési link beállítása
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-sm font-semibold text-slate-900">
+                    Kész GyerekZar.apk közvetlen letöltési link beállítása
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setApkInput(
+                        'https://github.com/mifotohu/GyerekZar/releases/latest/download/GyerekZar.apk'
+                      )
+                    }
+                    className="text-xs font-medium text-blue-700 hover:text-blue-800"
+                  >
+                    mifotohu/GyerekZar link beillesztése
+                  </button>
+                </div>
                 <p className="text-xs text-slate-600">
-                  Ha elmenti ide a GitHub Releases (vagy Google Drive / saját tárhely) közvetlen{' '}
-                  <span className="font-mono">.apk</span> linkjét, a fenti főoldalon minden szülő
-                  rögtön egyetlen letöltő gombot fog látni.
+                  Ha a GitHubon már megjelent a zöld pipa az <span className="font-medium">Actions</span>{' '}
+                  fülön, mentse el itt a kész <span className="font-mono">.apk</span> linket —
+                  ezután a szülők már csak az egyetlen letöltő gombot fogják látni.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <input
                     type="url"
                     value={apkInput}
                     onChange={(e) => setApkInput(e.target.value)}
-                    placeholder="https://github.com/felhasznalo/gyerekzar-android/releases/latest/download/GyerekZar.apk"
+                    placeholder="https://github.com/mifotohu/GyerekZar/releases/latest/download/GyerekZar.apk"
                     className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                   <button

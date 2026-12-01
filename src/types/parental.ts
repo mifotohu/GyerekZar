@@ -79,7 +79,7 @@ export interface AuthStatusResponse {
 
 export interface AndroidFileEntry {
   path: string;
-  language: 'kotlin' | 'xml' | 'gradle' | 'markdown';
+  language: 'kotlin' | 'xml' | 'gradle' | 'markdown' | 'properties';
   description: string;
   content: string;
 }

@@ -1,0 +1,19 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { generateAndroidProjectFiles } from '../server/androidProjectGenerator.ts';
+
+const serverUrl =
+  process.env.GYEREKZAR_SERVER_URL?.trim() ||
+  'https://ais-pre-7nnodugsznmvtidslsb34j-6986281649.europe-west3.run.app';
+
+const outDir = path.resolve(process.cwd(), 'android-dist');
+fs.rmSync(outDir, { recursive: true, force: true });
+
+const files = generateAndroidProjectFiles(serverUrl);
+for (const file of files) {
+  const dest = path.join(outDir, file.path);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, file.content, 'utf-8');
+}
+
+console.log(`Exported ${files.length} Android project files to ${outDir} (server: ${serverUrl})`);
