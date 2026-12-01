@@ -915,9 +915,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
+      - name: Configure Android SDK and accept licenses
+        run: |
+          SDK_DIR="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" || true
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
@@ -930,12 +937,10 @@ jobs:
           name: GyerekZar-APK
           path: GyerekZar.apk
       - name: Publish public direct APK download link
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: GyerekZar Android APK
-          make_latest: true
-          files: GyerekZar.apk
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload latest GyerekZar.apk --clobber || gh release create latest GyerekZar.apk --title "GyerekZar Android APK" --notes "Play Aruhaz nelkuli telepito" --latest
 `,
     },
     {

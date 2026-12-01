@@ -2,5 +2,7 @@
   "name": "GyerekZár — Android Szülői Felügyelet & APK",
   "description": "Play Store nélküli (APK) Android szülői felügyeleti rendszer képernyőidő-limittel, alkalmazásszűréssel, távoli zárolással és PIN-védett szabályozással.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
