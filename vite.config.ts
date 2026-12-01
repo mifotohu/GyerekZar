@@ -3,12 +3,71 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
+
+const pwaManifest = {
+  id: '/',
+  name: 'GyerekZár — Szülői Felügyelet',
+  short_name: 'GyerekZár',
+  description: 'Play Áruház nélküli Android szülői felügyelet képernyőidő-limittel, alkalmazásszűréssel és távoli zárolással.',
+  theme_color: '#1d4ed8',
+  background_color: '#f8fafc',
+  display: 'standalone' as const,
+  start_url: '/',
+  scope: '/',
+  icons: [
+    {
+      src: '/pwa-192x192.png',
+      sizes: '192x192',
+      type: 'image/png',
+      purpose: 'any',
+    },
+    {
+      src: '/pwa-512x512.png',
+      sizes: '512x512',
+      type: 'image/png',
+      purpose: 'any',
+    },
+    {
+      src: '/pwa-maskable-512x512.png',
+      sizes: '512x512',
+      type: 'image/png',
+      purpose: 'maskable',
+    },
+  ],
+};
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        manifest: pwaManifest,
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws/],
+        },
+        devOptions: {
+          enabled: false,
+        },
+      }),
+      {
+        name: 'dev-manifest-without-sw',
+        apply: 'serve',
+        transformIndexHtml(html: string) {
+          return html.replace('</head>', '  <link rel="manifest" href="/manifest.webmanifest" />\n  </head>');
+        },
+        configureServer(server) {
+          server.middlewares.use('/manifest.webmanifest', (_req, res) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.end(JSON.stringify(pwaManifest, null, 2));
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

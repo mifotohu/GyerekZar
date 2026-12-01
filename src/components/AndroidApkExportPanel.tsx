@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FileCode2,
+  FileText,
   Link2,
   ShieldCheck,
   Smartphone,
@@ -17,6 +18,7 @@ import {
   fetchApkConfigApi,
   updateApkConfigApi,
 } from '../lib/api';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AndroidApkExportPanelProps {
   device: ChildDevice;
@@ -237,6 +239,15 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
               </a>
             )}
 
+            <a
+              href="/api/telepitesi-utmutato"
+              download="GyerekZar-Telepitesi-Utmutato.html"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-900 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4 text-slate-600" />
+              Telepítési útmutató letöltése
+            </a>
+
             {isPublicPreview && onOpenAuth && (
               <button
                 type="button"
@@ -320,6 +331,50 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
             </div>
             <div className="text-xs font-mono text-slate-700 break-all bg-white border border-slate-200 rounded-lg px-3 py-2">
               {childUrl}
+            </div>
+          </div>
+        </div>
+
+        {/* Pin Parent Dashboard to Phone Home Screen as App Icon */}
+        <div className="p-5 bg-blue-50/50 border border-blue-200 rounded-xl space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">
+                Szülői vezérlőoldal kirakása ikonként a saját telefonod kezdőképernyőjére
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Így a szülői felület külön app-ikonként jelenik meg a telefonodon, és egy
+                koppintással megnyitható.
+              </p>
+            </div>
+            <PWAInstallButton />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-slate-700 leading-relaxed">
+            <div className="p-3.5 bg-white border border-slate-200 rounded-lg space-y-1">
+              <div className="font-semibold text-slate-900">Android (Google Chrome)</div>
+              <p>
+                Nyisd meg a szülői linket Chrome-ban → koppints jobb felül a{' '}
+                <span className="font-medium">⋮ menüre</span> → válaszd az{' '}
+                <span className="font-medium">Alkalmazás telepítése</span> vagy{' '}
+                <span className="font-medium">Hozzáadás a kezdőképernyőhöz</span> opciót.
+              </p>
+            </div>
+            <div className="p-3.5 bg-white border border-slate-200 rounded-lg space-y-1">
+              <div className="font-semibold text-slate-900">Samsung böngésző</div>
+              <p>
+                Koppints alul a <span className="font-medium">☰ menüre</span> →{' '}
+                <span className="font-medium">Oldal hozzáadása ide</span> →{' '}
+                <span className="font-medium">Kezdőképernyő</span>.
+              </p>
+            </div>
+            <div className="p-3.5 bg-white border border-slate-200 rounded-lg space-y-1">
+              <div className="font-semibold text-slate-900">iPhone / iPad (Safari)</div>
+              <p>
+                Koppints alul a <span className="font-medium">Megosztás</span> ikonra →{' '}
+                <span className="font-medium">Főképernyőhöz adás</span> →{' '}
+                <span className="font-medium">Hozzáadás</span>.
+              </p>
             </div>
           </div>
         </div>

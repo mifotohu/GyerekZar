@@ -27,6 +27,7 @@ import { ScheduleLimitsPanel } from './components/ScheduleLimitsPanel';
 import { ChildDeviceView } from './components/ChildDeviceView';
 import { AndroidApkExportPanel } from './components/AndroidApkExportPanel';
 import { PinSecurityPanel } from './components/PinSecurityPanel';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 type NavTab = 'overview' | 'apps' | 'schedule' | 'child' | 'apk' | 'security';
 
@@ -280,28 +281,33 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={headerBusy}
-            onClick={handleHeaderLockToggle}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-              activeDevice.remoteLock.isLocked
-                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                : 'bg-red-600 hover:bg-red-700 text-white'
-            }`}
-          >
-            {activeDevice.remoteLock.isLocked ? (
-              <>
-                <Unlock className="w-3.5 h-3.5" />
-                {activeDevice.childName} feloldása
-              </>
-            ) : (
-              <>
-                <Lock className="w-3.5 h-3.5" />
-                {activeDevice.childName} zárolása
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="hidden md:block">
+              <PWAInstallButton compact />
+            </div>
+            <button
+              type="button"
+              disabled={headerBusy}
+              onClick={handleHeaderLockToggle}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                activeDevice.remoteLock.isLocked
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-red-600 hover:bg-red-700 text-white'
+              }`}
+            >
+              {activeDevice.remoteLock.isLocked ? (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  {activeDevice.childName} feloldása
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  {activeDevice.childName} zárolása
+                </>
+              )}
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 p-6 max-w-6xl w-full mx-auto">

@@ -3,6 +3,7 @@ import { Delete, Download, KeyRound, Smartphone, UserPlus } from 'lucide-react';
 import type { ChildDevice, ParentProfile } from '../types/parental';
 import { loginWithPinApi, setupInitialPinApi } from '../lib/api';
 import { AndroidApkExportPanel } from './AndroidApkExportPanel';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface PinAuthGateProps {
   pinConfigured: boolean;
@@ -116,14 +117,17 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setPublicView('install')}
-            className="hidden sm:inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Telepítés és APK
-          </button>
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={() => setPublicView('install')}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Telepítés és APK
+            </button>
+          </div>
         </div>
       </header>
 

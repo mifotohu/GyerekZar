@@ -34,6 +34,7 @@ import {
   buildAndroidProjectZip,
   generateAndroidProjectFiles,
 } from './server/androidProjectGenerator.ts';
+import { generateInstallGuideHtml } from './server/installGuideGenerator.ts';
 import type { AppCategory, AppFilterStatus } from './src/types/parental.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -41,7 +42,20 @@ const app = express();
 app.use(express.json({ limit: '1mb' }));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (request, socket, head) => {
+  try {
+    const pathname = new URL(request.url || '/', 'http://localhost').pathname;
+    if (pathname === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  } catch {
+    socket.destroy();
+  }
+});
 
 function broadcastFamilyUpdate(): void {
   const payload = JSON.stringify({
@@ -370,6 +384,20 @@ app.get('/api/android-files', (req: Request, res: Response) => {
   });
 });
 
+app.get('/api/telepitesi-utmutato', (req: Request, res: Response) => {
+  const serverUrl = resolvePublicServerUrl(req);
+  const html = generateInstallGuideHtml({
+    serverUrl,
+    apkDownloadUrl: getApkDownloadUrl(),
+  });
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="GyerekZar-Telepitesi-Utmutato.html"'
+  );
+  res.send(html);
+});
+
 app.get('/api/android-project.zip', async (req: Request, res: Response) => {
   try {
     const serverUrl = resolvePublicServerUrl(req);
@@ -395,9 +423,30 @@ async function startServer(): Promise<void> {
       }
     });
   } else {
+    app.get('/dev-sw.js', (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.send(`
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', async () => {
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((k) => caches.delete(k)));
+    await self.registration.unregister();
+    const clients = await self.clients.matchAll({ type: 'window' });
+    for (const client of clients) {
+      client.navigate(client.url);
+    }
+  } catch {}
+});
+`);
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: { server, path: '/vite-hmr' },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
