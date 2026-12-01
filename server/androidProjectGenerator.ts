@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import type { AndroidFileEntry } from '../src/types/parental.ts';
 
 function sanitizeServerUrl(rawUrl: string): string {
@@ -971,6 +970,7 @@ Ez a projekt egy teljes, Google Play Services és Play Store regisztrációtól 
 }
 
 export async function buildAndroidProjectZip(rawServerUrl: string): Promise<Buffer> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const files = generateAndroidProjectFiles(rawServerUrl);
   for (const file of files) {

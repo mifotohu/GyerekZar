@@ -45,9 +45,7 @@ jobs:
         with:
           node-version: '22'
       - name: Generate Android project
-        run: |
-          npm install --ignore-scripts
-          npx tsx scripts/export-android-project.ts
+        run: node --experimental-strip-types scripts/export-android-project.ts
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
