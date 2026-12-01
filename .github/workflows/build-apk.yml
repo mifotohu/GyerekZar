@@ -1,0 +1,47 @@
+name: Build GyerekZar Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate Android project
+        run: |
+          npm install --ignore-scripts
+          npx tsx scripts/export-android-project.ts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Build GyerekZar.apk
+        working-directory: android-dist
+        run: |
+          gradle assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../GyerekZar.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GyerekZar-APK
+          path: GyerekZar.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: GyerekZar Android APK
+          make_latest: true
+          files: GyerekZar.apk
