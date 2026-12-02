@@ -31,6 +31,7 @@ import {
   verifySessionToken,
 } from './server/store.ts';
 import {
+  ANDROID_APK_VERSION,
   buildAndroidProjectZip,
   generateAndroidProjectFiles,
 } from './server/androidProjectGenerator.ts';
@@ -363,6 +364,15 @@ app.delete(
 // --- Android APK Project Inspector, Config & ZIP Export ---
 app.get('/api/apk-config', (_req: Request, res: Response) => {
   res.json({ apkDownloadUrl: getApkDownloadUrl() });
+});
+
+app.get('/api/android/version', (_req: Request, res: Response) => {
+  res.json({
+    versionCode: ANDROID_APK_VERSION.versionCode,
+    versionName: ANDROID_APK_VERSION.versionName,
+    apkDownloadUrl: getApkDownloadUrl(),
+    notes: ANDROID_APK_VERSION.notes,
+  });
 });
 
 app.put('/api/apk-config', requireParentAuth, (req: Request, res: Response) => {

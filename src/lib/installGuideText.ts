@@ -4,7 +4,7 @@ export function generateInstallGuideText(params: {
 }): string {
   const apkLine = params.apkDownloadUrl
     ? `Közvetlen letöltési link (nyisd meg a gyerek Android telefonján):\n${params.apkDownloadUrl}`
-    : `A telepítőfájlt (GyerekZar.apk) az üzemeltetőtől kapott közvetlen linken vagy a szülői felület "Telepítés a telefonra" fülén tudod letölteni a gyerek telefonjára.`;
+    : `A telepítőfájlt (gyerekzar.apk) az üzemeltetőtől kapott közvetlen linken vagy a szülői felület "Telepítés a telefonra" fülén tudod letölteni a gyerek telefonjára.`;
 
   return `GYEREKZÁR — TELEPÍTÉSI ÉS HASZNÁLATI ÚTMUTATÓ
 ============================================
@@ -13,7 +13,7 @@ Ez az útmutató lépésről lépésre leírja:
 1. Hogyan tedd ki a szülői vezérlőt ikonként a saját telefonodra
 2. Hogyan állítsd be a szülői fiókot és a gyerekek telefonjait
 3. Hogyan telepítsd a GyerekZár appot a gyerek Android telefonjára (Play Áruház nélkül)
-4. Melyik 3 telefonos engedélyt kell bekapcsolni
+4. Melyik 4 telefonos engedélyt kell bekapcsolni (közvetlenül az appból)
 5. Hogyan használd a mindennapokban
 
 
@@ -63,7 +63,7 @@ Tipp: Mindkét szülő (anya és apa) kirakhatja ezt az ikont a saját telefonj�
 ${apkLine}
 
 Telepítési lépések a gyerek telefonján:
-1. Töltsd le a GyerekZar.apk fájlt a gyerek Android telefonjára.
+1. Töltsd le a gyerekzar.apk fájlt a gyerek Android telefonjára.
 2. Koppints a letöltött fájlra az értesítési sávban, vagy nyisd meg a telefonon a "Fájlkezelő -> Letöltések" mappából.
 3. Ha a telefon biztonsági figyelmeztetést mutat ("Ismeretlen alkalmazások telepítése"):
    - Koppints a felugró ablakban a "Beállítások" gombra.
@@ -72,28 +72,28 @@ Telepítési lépések a gyerek telefonján:
 4. Indítsd el a GyerekZár alkalmazást a gyerek telefonján:
    - Állíts be egy helyi szülői PIN-kódot a telefonon (feloldáshoz vészhelyzetben).
    - Írd be a szülői felületről leolvasott 6 jegyű összekapcsoló kódot.
-   - Koppints a "Készülék összekapcsolása" gombra.
+   - Koppints az "Összekapcsolás" gombra — az app azonnal kiírja, ha élő kapcsolat létrejött és hány tiltott app szinkronizálódott.
 
 
-4. A 3 KÖTELEZŐ TELEFONOS ENGEDÉLY BEKAPCSOLÁSA (GYEREK TELEFONJÁN)
+4. A 4 KÖTELEZŐ TELEFONOS ENGEDÉLY BEKAPCSOLÁSA (GYEREK TELEFONJÁN)
 ------------------------------------------------------------------
-Hogy a távoli zárolás, a képernyőidő-mérés és az appok tiltása megbízhatóan működjön, ezt a 3 kapcsolót kell engedélyezni a gyerek telefonjának Beállítások menüjében:
+A GyerekZár alkalmazás automatikusan mutatja zöld pipával (✓) vagy piros X-szel (✗), melyik engedély hiányzik még. Csak koppints sorban a piros sorokra:
 
-1) Képernyőzárolási engedély (Eszközadminisztrátor)
-   Mire való? Ettől tudod távolról azonnal lezárni a telefont, és megakadályozza, hogy a gyerek törölje az alkalmazást.
-   Útvonal: Beállítások -> Biztonság és adatvédelem -> További biztonsági beállítások -> Eszközadminisztrátor alkalmazások -> GyerekZár -> Aktiválás
+1) Megjelenítés más appok felett
+   Mire való? Ettől tud felugrani a tiltó képernyő a Facebook, Instagram vagy TikTok elé Android 10–15 telefonokon.
 
 2) Alkalmazásfigyelő engedély (Kisegítő lehetőségek)
-   Mire való? Ez figyeli, amikor a gyerek megnyit egy játékot vagy közösségi appot, és azonnal megállítja a tiltott vagy lejárt idejű programokat.
-   Útvonal: Beállítások -> Kisegítő lehetőségek -> Telepített (vagy Letöltött) alkalmazások -> GyerekZár -> Kapcsoló bekapcsolása
+   Mire való? Ez figyeli a tiltott appok indítását és azonnal kilép belőlük.
+   FONTOS (Android 13–15): Ha a kapcsoló szürke és nem engedi bekapcsolni, koppints az appban az "App infó" gombra -> jobb felső sarok három pötty (⋮) -> "Korlátozott beállítások engedélyezése", majd kapcsold be a Kisegítő lehetőségeknél.
 
-3) Képernyőidő-mérő engedély (Használati adatok hozzáférés)
-   Mire való? Ebből számolja ki pontosan a napi eltelt képernyőperceket.
-   Útvonal: Beállítások -> Alkalmazások -> Speciális hozzáférés (jobb felső sarok menü) -> Használati adatokhoz való hozzáférés -> GyerekZár engedélyezése
+3) Eszközadminisztrátor
+   Mire való? Ettől tudod távolról azonnal lezárni a telefont, és megakadályozza, hogy a gyerek törölje az appot.
 
-FONTOS TIPP (különösen Samsung, Xiaomi, Redmi, Honor telefonokon):
-Kapcsold ki az akkumulátor-korlátozást, hogy a telefon ne állítsa le a háttérben a GyerekZár-t:
-Útvonal: Beállítások -> Alkalmazások -> GyerekZár -> Akkumulátor -> válaszd a "Korlátlan" (nincs korlátozás) opciót.
+4) Használati adatok hozzáférés
+   Mire való? Ebből számolja ki a napi képernyőidőt, és másodlagos háttérfigyelőként is védi a tiltott appokat.
+
+5) Akkumulátor: Korlátlan (ajánlott Samsung, Xiaomi, Redmi telefonokon)
+   Hogy a telefon ne állítsa le a háttérben a GyerekZár-t, az 5. gombra koppintva állítsd "Korlátlan" módba.
 
 
 5. MINDENNAPI HASZNÁLAT A SZÜLŐI FELÜLETRŐL

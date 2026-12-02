@@ -405,7 +405,7 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
         </div>
       </section>
 
-      {/* SECTION 3 (AMBER): 3 Required Android Permissions */}
+      {/* SECTION 3 (AMBER): 4 Required Android Permissions */}
       <section className="bg-amber-50/60 border border-amber-200 rounded-2xl p-5 sm:p-8 space-y-5">
         <div className="flex items-start gap-3 border-b border-amber-200/80 pb-4">
           <ShieldCheck className="w-6 h-6 text-amber-700 shrink-0 mt-0.5" />
@@ -414,11 +414,12 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
               3. témakör · Védelem és jogosultságok
             </div>
             <h2 className="text-xl font-bold text-slate-900">
-              A 3 kötelező telefonos engedély bekapcsolása a gyerek telefonján
+              A 4 kötelező engedély bekapcsolása közvetlenül a GyerekZár appból
             </h2>
             <p className="text-sm text-slate-700">
-              Ezeket a kapcsolókat egyszer kell engedélyezni az Android Beállításokban, hogy a gyerek
-              ne tudja letörölni az appot, és a távoli zárolás azonnal működjön.
+              Nem kell a telefon menüjében keresgélni: a gyerek telefonján megnyitott GyerekZár
+              alkalmazás zöld pipával (✓) és piros X-szel (✗) mutatja az engedélyeket — elég csak
+              sorban rákoppintani a gombokra.
             </p>
           </div>
         </div>
@@ -426,71 +427,58 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
         <div className="space-y-3">
           <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
             <div className="text-sm font-semibold text-slate-900">
-              1. Képernyőzárolási engedély (Eszközadminisztrátor)
+              1. Megjelenítés más appok felett
+            </div>
+            <p className="text-sm text-slate-600">
+              <span className="font-medium text-slate-800">Mire való?</span> Modern Android
+              telefonokon (Android 10–15) ez teszi lehetővé, hogy a tiltó képernyő azonnal felugorjon
+              a Facebook, Instagram vagy TikTok elé.
+            </p>
+          </div>
+
+          <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
+            <div className="text-sm font-semibold text-slate-900">
+              2. Alkalmazásfigyelő (Kisegítő lehetőségek)
+            </div>
+            <p className="text-sm text-slate-600">
+              <span className="font-medium text-slate-800">Mire való?</span> Azonnal észleli a tiltott
+              alkalmazások megnyitását és visszalépteti a telefont. Ha a kapcsoló szürke (Android 13+),
+              koppints a GyerekZár appban lévő <span className="font-medium">App infó</span> gombra,
+              majd jobb felül a <span className="font-medium">⋮ → Korlátozott beállítások engedélyezése</span>{' '}
+              opcióra.
+            </p>
+          </div>
+
+          <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
+            <div className="text-sm font-semibold text-slate-900">
+              3. Eszközadminisztrátor
             </div>
             <p className="text-sm text-slate-600">
               <span className="font-medium text-slate-800">Mire való?</span> Ettől tudod távolról
-              azonnal lezárni a telefont, és megakadályozza, hogy a gyerek törölje az alkalmazást.
-            </p>
-            <p className="text-sm text-slate-700">
-              <span className="font-medium text-slate-900">Hol találod a telefonon?</span>{' '}
-              <span className="font-medium">
-                Beállítások → Biztonság és adatvédelem → További biztonsági beállítások →
-                Eszközadminisztrátor alkalmazások → GyerekZár → Aktiválás
-              </span>
-              .
+              azonnal lezárni a telefont, és védi az appot az engedély nélküli törléstől.
             </p>
           </div>
 
           <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
             <div className="text-sm font-semibold text-slate-900">
-              2. Alkalmazásfigyelő engedély (Kisegítő lehetőségek)
-            </div>
-            <p className="text-sm text-slate-600">
-              <span className="font-medium text-slate-800">Mire való?</span> Ez figyeli, amikor a
-              gyerek megnyit egy játékot vagy közösségi appot, és azonnal megállítja a tiltott vagy
-              lejárt idejű programokat.
-            </p>
-            <p className="text-sm text-slate-700">
-              <span className="font-medium text-slate-900">Hol találod a telefonon?</span>{' '}
-              <span className="font-medium">
-                Beállítások → Kisegítő lehetőségek → Telepített (vagy Letöltött) alkalmazások →
-                GyerekZár → Kapcsoló bekapcsolása
-              </span>
-              .
-            </p>
-          </div>
-
-          <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
-            <div className="text-sm font-semibold text-slate-900">
-              3. Képernyőidő-mérő engedély (Használati adatok hozzáférés)
+              4. Használati adatok hozzáférés
             </div>
             <p className="text-sm text-slate-600">
               <span className="font-medium text-slate-800">Mire való?</span> Ebből számolja ki a
-              telefon pontosan, hány percet volt használva a kijelző és az egyes alkalmazások.
-            </p>
-            <p className="text-sm text-slate-700">
-              <span className="font-medium text-slate-900">Hol találod a telefonon?</span>{' '}
-              <span className="font-medium">
-                Beállítások → Alkalmazások → Speciális hozzáférés (jobb felső sarok menü) →
-                Használati adatokhoz való hozzáférés → GyerekZár engedélyezése
-              </span>
-              .
+              telefon a napi képernyőidőt, és másodlagos háttérfigyelőként is ellenőrzi a futó
+              appokat.
             </p>
           </div>
 
           <div className="p-5 bg-white border border-amber-300 rounded-xl space-y-1.5">
             <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
               <BatteryCharging className="w-4 h-4 text-amber-700 shrink-0" />
-              Fontos tipp: Akkumulátor-kímélő kikapcsolása (Samsung, Xiaomi, Redmi telefonokon)
+              Fontos tipp: Akkumulátor: Korlátlan (Samsung, Xiaomi, Redmi telefonokon)
             </div>
             <p className="text-sm text-slate-700">
-              Hogy a telefon ne kapcsolja ki a háttérben a szülői felügyeletet:{' '}
-              <span className="font-medium">
-                Beállítások → Alkalmazások → GyerekZár → Akkumulátor → válaszd a „Korlátlan”
-                (nincs korlátozás) opciót
-              </span>
-              .
+              A GyerekZár app 5. gombjára koppintva kapcsold át{' '}
+              <span className="font-medium">Korlátlan</span> módba, hogy a telefon ne állítsa le a
+              háttérben.
             </p>
           </div>
         </div>

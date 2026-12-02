@@ -12,6 +12,13 @@ function sanitizeServerUrl(rawUrl: string): string {
   return 'https://your-server-domain.example';
 }
 
+export const ANDROID_APK_VERSION = {
+  versionCode: 3,
+  versionName: '1.2.0',
+  notes:
+    'Alkalmazáson belüli 1-kattintásos frissítés, egyszerűsített 4 pontos engedélylista és valós összekapcsolás-ellenőrzés.',
+};
+
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
   const serverBaseUrl = sanitizeServerUrl(rawServerUrl);
   const wsBaseUrl = serverBaseUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
@@ -79,8 +86,8 @@ android {
         applicationId = "hu.gyerekzar.parental"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = ${ANDROID_APK_VERSION.versionCode}
+        versionName = "${ANDROID_APK_VERSION.versionName}"
 
         buildConfigField("String", "SERVER_HTTP_URL", "\\"${serverBaseUrl}\\"")
         buildConfigField("String", "SERVER_WS_URL", "\\"${wsBaseUrl}/ws\\"")
@@ -150,6 +157,8 @@ dependencies {
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -179,8 +188,9 @@ dependencies {
             android:name=".LockOverlayActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:launchMode="singleInstance"
-            android:showOnLockScreen="true" />
+            android:launchMode="singleTop"
+            android:showOnLockScreen="true"
+            android:taskAffinity="" />
 
         <receiver
             android:name=".DeviceAdminReceiver"
@@ -219,8 +229,28 @@ dependencies {
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="hu.gyerekzar.parental.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_provider_paths" />
+        </provider>
     </application>
 </manifest>
+`,
+    },
+    {
+      path: 'app/src/main/res/xml/file_provider_paths.xml',
+      language: 'xml',
+      description: 'FileProvider útvonal az appon belüli APK frissítéshez',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="apk_updates" path="updates/" />
+</paths>
 `,
     },
     {
@@ -253,12 +283,12 @@ dependencies {
       description: 'AccessibilityService figyelési szabályzat előtér-alkalmazásokhoz',
       content: `<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault"
-    android:canRetrieveWindowContent="false"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_desc"
-    android:notificationTimeout="100" />
+    android:notificationTimeout="80" />
 `,
     },
     {
@@ -281,7 +311,9 @@ data class AppRuleItem(
 
 data class ParentalPolicy(
     val deviceId: String = "",
-    val deviceName: String = "Gyerek telefon",
+    val deviceName: String = "Nincs párosítva",
+    val childName: String = "",
+    val paired: Boolean = false,
     val isRemoteLocked: Boolean = false,
     val lockUntilMs: Long = 0L,
     val lockReason: String = "A készülék zárolva van a szülő által.",
@@ -293,33 +325,60 @@ data class ParentalPolicy(
     val apps: List<AppRuleItem> = emptyList()
 ) {
     fun isDeviceBlockedNow(): String? {
+        if (deviceId.isBlank()) return null
         val now = System.currentTimeMillis()
         if (isRemoteLocked && (lockUntilMs == 0L || now < lockUntilMs)) {
             return lockReason
         }
         if (usedTodayMinutes >= dailyLimitMinutes) {
-            return "A napi $dailyLimitMinutes perces képernyőidő-keret elfogyott."
+            return "A napi \$dailyLimitMinutes perces képernyőidő-keret elfogyott."
         }
         if (bedtimeEnabled && isInBedtimeWindow()) {
-            return "Esti pihenőidő aktív ($bedtimeStart – $bedtimeEnd)."
+            return "Esti pihenőidő aktív (\$bedtimeStart – \$bedtimeEnd)."
         }
         return null
     }
 
     fun isPackageBlocked(packageName: String): String? {
-        if (packageName.startsWith("hu.gyerekzar.parental") || packageName == "com.android.systemui") {
+        if (deviceId.isBlank()) return null
+        val pkg = packageName.lowercase().trim()
+        if (
+            pkg.isEmpty() ||
+            pkg.startsWith("hu.gyerekzar.parental") ||
+            pkg == "com.android.systemui" ||
+            pkg == "com.android.settings" ||
+            pkg == "com.android.phone" ||
+            pkg == "com.android.dialer" ||
+            pkg == "com.google.android.dialer" ||
+            pkg == "com.samsung.android.dialer" ||
+            pkg == "com.samsung.android.incallui" ||
+            pkg == "com.android.incallui"
+        ) {
             return null
         }
+
         val deviceReason = isDeviceBlockedNow()
         if (deviceReason != null) return deviceReason
 
-        val rule = apps.find { it.packageName == packageName } ?: return null
+        val candidates = expandPackageAliases(pkg)
+        val rule = apps.find { candidates.contains(it.packageName.lowercase().trim()) } ?: return null
         return when (rule.status) {
             "blocked" -> "A szülő letiltotta a(z) \${rule.appName} alkalmazást."
             "limited" -> if (rule.usedMinutesToday >= rule.dailyLimitMinutes) {
                 "A(z) \${rule.appName} napi \${rule.dailyLimitMinutes} perces limitje lejárt."
             } else null
             else -> null
+        }
+    }
+
+    private fun expandPackageAliases(pkg: String): Set<String> {
+        return when (pkg) {
+            "com.facebook.lite" -> setOf(pkg, "com.facebook.katana")
+            "com.facebook.mlite" -> setOf(pkg, "com.facebook.orca")
+            "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go" -> setOf(pkg, "com.zhiliaoapp.musically")
+            "com.instagram.lite" -> setOf(pkg, "com.instagram.android")
+            "com.google.android.apps.youtube.kids" -> setOf(pkg, "com.google.android.youtube")
+            else -> setOf(pkg)
         }
     }
 
@@ -343,10 +402,44 @@ object PolicyRepository {
     private const val PREFS = "gyerekzar_policy_prefs"
     private const val KEY_JSON = "cached_policy_json"
     private const val KEY_PAIRING_CODE = "pairing_code"
+    private const val KEY_SERVER_URL = "server_http_url"
+    private const val KEY_LAST_SYNC_MS = "last_sync_ms"
 
     @Volatile
     var currentPolicy: ParentalPolicy = ParentalPolicy()
         private set
+
+    @Volatile
+    var lastSyncTimestampMs: Long = 0L
+        private set
+
+    @Volatile
+    var lastSyncError: String? = null
+
+    fun getServerHttpUrl(context: Context): String {
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_SERVER_URL, null)
+            ?.trim()
+            ?.trimEnd('/')
+        return if (!saved.isNullOrBlank()) saved else BuildConfig.SERVER_HTTP_URL.trimEnd('/')
+    }
+
+    fun getServerWsUrl(context: Context): String {
+        val http = getServerHttpUrl(context)
+        return when {
+            http.startsWith("https://") -> "wss://" + http.removePrefix("https://") + "/ws"
+            http.startsWith("http://") -> "ws://" + http.removePrefix("http://") + "/ws"
+            else -> BuildConfig.SERVER_WS_URL
+        }
+    }
+
+    fun setServerHttpUrl(context: Context, rawUrl: String) {
+        val clean = rawUrl.trim().trimEnd('/')
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SERVER_URL, clean)
+            .apply()
+    }
 
     fun getPairingCode(context: Context): String? {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -362,8 +455,11 @@ object PolicyRepository {
 
     fun load(context: Context): ParentalPolicy {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        lastSyncTimestampMs = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
         val raw = prefs.getString(KEY_JSON, null) ?: return currentPolicy
-        currentPolicy = parseDeviceJson(JSONObject(raw))
+        runCatching {
+            currentPolicy = parseDeviceJson(JSONObject(raw))
+        }
         return currentPolicy
     }
 
@@ -373,13 +469,7 @@ object PolicyRepository {
         for (i in 0 until devicesArr.length()) {
             val dev = devicesArr.getJSONObject(i)
             if (dev.optString("pairingCode") == pairingCode) {
-                val parsed = parseDeviceJson(dev)
-                currentPolicy = parsed
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_JSON, dev.toString())
-                    .apply()
-                return parsed
+                return updateFromDeviceJson(context, dev.toString())
             }
         }
         return null
@@ -387,10 +477,14 @@ object PolicyRepository {
 
     fun updateFromDeviceJson(context: Context, rawJson: String): ParentalPolicy {
         val parsed = parseDeviceJson(JSONObject(rawJson))
+        val now = System.currentTimeMillis()
         currentPolicy = parsed
+        lastSyncTimestampMs = now
+        lastSyncError = null
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_JSON, rawJson)
+            .putLong(KEY_LAST_SYNC_MS, now)
             .apply()
         return parsed
     }
@@ -417,6 +511,8 @@ object PolicyRepository {
         return ParentalPolicy(
             deviceId = root.optString("id", ""),
             deviceName = root.optString("deviceName", "Gyerek telefon"),
+            childName = root.optString("childName", ""),
+            paired = root.optBoolean("paired", false),
             isRemoteLocked = remoteLock.optBoolean("isLocked", false),
             lockUntilMs = remoteLock.optLong("lockUntil", 0L),
             lockReason = remoteLock.optString("reason", "Szülői távoli zárolás aktív."),
@@ -478,25 +574,55 @@ import android.view.accessibility.AccessibilityEvent
 
 class AppBlockerAccessibilityService : AccessibilityService() {
 
+    private var lastTriggerPkg: String = ""
+    private var lastTriggerMs: Long = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         PolicyRepository.load(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString() ?: return
-
-        val policy = PolicyRepository.currentPolicy
-        val blockReason = policy.isPackageBlocked(pkg)
-        if (blockReason != null) {
-            val lockIntent = Intent(this, LockOverlayActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra("BLOCK_REASON", blockReason)
-                putExtra("BLOCKED_PACKAGE", pkg)
-            }
-            startActivity(lockIntent)
+        if (event == null) return
+        val type = event.eventType
+        if (
+            type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            return
         }
+
+        val eventPkg = event.packageName?.toString()?.trim().orEmpty()
+        val rootPkg = runCatching { rootInActiveWindow?.packageName?.toString()?.trim() }.getOrNull().orEmpty()
+        val pkg = if (eventPkg.isNotEmpty() && eventPkg != "com.android.systemui") eventPkg else rootPkg
+        if (pkg.isEmpty()) return
+
+        if (PolicyRepository.currentPolicy.deviceId.isBlank()) {
+            PolicyRepository.load(this)
+        }
+        val policy = PolicyRepository.currentPolicy
+        val blockReason = policy.isPackageBlocked(pkg) ?: return
+
+        val now = System.currentTimeMillis()
+        if (pkg == lastTriggerPkg && now - lastTriggerMs < 650L) {
+            return
+        }
+        lastTriggerPkg = pkg
+        lastTriggerMs = now
+
+        // Immediately kick out of blocked app (works on all Android versions)
+        performGlobalAction(GLOBAL_ACTION_HOME)
+
+        val lockIntent = Intent(this, LockOverlayActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+            putExtra("BLOCK_REASON", blockReason)
+            putExtra("BLOCKED_PACKAGE", pkg)
+        }
+        runCatching { startActivity(lockIntent) }
     }
 
     override fun onInterrupt() {
@@ -508,36 +634,67 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     {
       path: 'app/src/main/java/hu/gyerekzar/parental/RemoteSyncService.kt',
       language: 'kotlin',
-      description: 'WebSocket + REST háttérszolgáltatás párosító kóddal többeszközös távoli zároláshoz',
+      description: 'WebSocket + REST háttérszolgáltatás, előtér-figyelő és használatiidő-szinkron',
       content: `package hu.gyerekzar.parental
 
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.Process
+import android.provider.Settings
 import kotlinx.coroutines.*
 import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 class RemoteSyncService : Service() {
+    companion object {
+        const val ACTION_SYNC_NOW = "hu.gyerekzar.parental.SYNC_NOW"
+    }
+
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val client = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .build()
     private var webSocket: WebSocket? = null
+    private var lastWasLocked = false
+    private var lastWatchdogTriggerMs = 0L
+    private var lastKnownForegroundPkg: String? = null
 
     override fun onCreate() {
         super.onCreate()
         PolicyRepository.load(this)
         startForegroundNotification()
         connectWebSocket()
-        startHeartbeatLoop()
+        startPolicyPollLoop()
+        startForegroundWatchdogLoop()
+        startUsageTickLoop()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SYNC_NOW) {
+            scope.launch {
+                fetchPolicyOnce()
+                webSocket?.cancel()
+                connectWebSocket()
+            }
+        }
+        return START_STICKY
     }
 
     private fun startForegroundNotification() {
@@ -552,14 +709,19 @@ class RemoteSyncService : Service() {
         }
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("GyerekZár aktív")
-            .setContentText("Szülői felügyelet és távoli zárolás figyelése fut.")
+            .setContentText("Szülői felügyelet és szűrés fut.")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .build()
-        startForeground(1001, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(1001, notification)
+        }
     }
 
     private fun connectWebSocket() {
-        val request = Request.Builder().url(BuildConfig.SERVER_WS_URL).build()
+        val wsUrl = PolicyRepository.getServerWsUrl(this)
+        val request = Request.Builder().url(wsUrl).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(ws: WebSocket, text: String) {
                 runCatching {
@@ -569,18 +731,12 @@ class RemoteSyncService : Service() {
                         this@RemoteSyncService,
                         payload
                     ) ?: return
-                    if (updated.isRemoteLocked) {
-                        DeviceAdminReceiver.lockScreenNow(this@RemoteSyncService)
-                        val intent = Intent(this@RemoteSyncService, LockOverlayActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                            putExtra("BLOCK_REASON", updated.lockReason)
-                        }
-                        startActivity(intent)
-                    }
+                    enforceLockIfNeeded(updated)
                 }
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                PolicyRepository.lastSyncError = t.localizedMessage ?: "WebSocket hiba"
                 scope.launch {
                     delay(5000)
                     connectWebSocket()
@@ -589,30 +745,153 @@ class RemoteSyncService : Service() {
         })
     }
 
-    private fun startHeartbeatLoop() {
+    private fun enforceLockIfNeeded(policy: ParentalPolicy) {
+        val lockReason = policy.isDeviceBlockedNow()
+        val lockedNow = lockReason != null
+        if (lockedNow && !lastWasLocked) {
+            DeviceAdminReceiver.lockScreenNow(this)
+            launchLockOverlay(lockReason!!, null)
+        }
+        lastWasLocked = lockedNow
+        checkForegroundBlockNow(policy)
+    }
+
+    private fun checkForegroundBlockNow(policy: ParentalPolicy) {
+        if (!hasUsageStatsPermission() || !Settings.canDrawOverlays(this)) return
+        val fgPkg = detectForegroundPackage() ?: return
+        val reason = policy.isPackageBlocked(fgPkg) ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastWatchdogTriggerMs > 1500L) {
+            lastWatchdogTriggerMs = now
+            launchLockOverlay(reason, fgPkg)
+        }
+    }
+
+    private fun launchLockOverlay(reason: String, blockedPkg: String?) {
+        val intent = Intent(this, LockOverlayActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+            putExtra("BLOCK_REASON", reason)
+            if (blockedPkg != null) putExtra("BLOCKED_PACKAGE", blockedPkg)
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun startPolicyPollLoop() {
         scope.launch {
             while (isActive) {
+                fetchPolicyOnce()
+                delay(5_000)
+            }
+        }
+    }
+
+    private fun fetchPolicyOnce() {
+        val code = PolicyRepository.getPairingCode(this) ?: return
+        if (code.isBlank()) return
+        val baseUrl = PolicyRepository.getServerHttpUrl(this)
+        runCatching {
+            val req = Request.Builder()
+                .url("\$baseUrl/api/device/single?pairingCode=\$code")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()
+                if (resp.isSuccessful && body != null && body.trimStart().startsWith("{")) {
+                    val updated = PolicyRepository.updateFromDeviceJson(this@RemoteSyncService, body)
+                    enforceLockIfNeeded(updated)
+                } else {
+                    PolicyRepository.lastSyncError = "Szerver válasz: HTTP \${resp.code}"
+                }
+            }
+        }.onFailure { err ->
+            PolicyRepository.lastSyncError = err.localizedMessage ?: "Hálózati hiba"
+        }
+    }
+
+    private fun startForegroundWatchdogLoop() {
+        scope.launch {
+            while (isActive) {
+                checkForegroundBlockNow(PolicyRepository.currentPolicy)
+                delay(1_200)
+            }
+        }
+    }
+
+    private fun startUsageTickLoop() {
+        scope.launch {
+            while (isActive) {
+                delay(60_000)
                 val code = PolicyRepository.getPairingCode(this@RemoteSyncService)
-                if (!code.isNullOrBlank()) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                if (!code.isNullOrBlank() && pm.isInteractive) {
+                    val fgPkg = if (hasUsageStatsPermission()) detectForegroundPackage() else null
+                    val baseUrl = PolicyRepository.getServerHttpUrl(this@RemoteSyncService)
+                    val json = JSONObject().apply {
+                        put("pairingCode", code)
+                        put("minutes", 1)
+                        if (fgPkg != null) put("packageName", fgPkg)
+                    }
                     runCatching {
                         val req = Request.Builder()
-                            .url("\${BuildConfig.SERVER_HTTP_URL}/api/device/single?pairingCode=\$code")
-                            .get()
+                            .url("\$baseUrl/api/device/tick")
+                            .post(json.toString().toRequestBody("application/json".toMediaType()))
                             .build()
                         client.newCall(req).execute().use { resp ->
                             val body = resp.body?.string()
-                            if (resp.isSuccessful && body != null) {
-                                val updated = PolicyRepository.updateFromDeviceJson(this@RemoteSyncService, body)
-                                if (updated.isRemoteLocked) {
-                                    DeviceAdminReceiver.lockScreenNow(this@RemoteSyncService)
+                            if (resp.isSuccessful && body != null && body.trimStart().startsWith("{")) {
+                                val root = JSONObject(body)
+                                val dev = root.optJSONObject("device")
+                                if (dev != null) {
+                                    PolicyRepository.updateFromDeviceJson(this@RemoteSyncService, dev.toString())
                                 }
                             }
                         }
                     }
                 }
-                delay(30_000)
             }
         }
+    }
+
+    private fun hasUsageStatsPermission(): Boolean {
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    private fun detectForegroundPackage(): String? {
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val end = System.currentTimeMillis()
+        val begin = end - 60_000L
+        val events = usm.queryEvents(begin, end) ?: return lastKnownForegroundPkg
+        val event = UsageEvents.Event()
+        var lastPkg: String? = null
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val isResumed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                    @Suppress("DEPRECATION")
+                    event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            if (isResumed && !event.packageName.isNullOrBlank()) {
+                lastPkg = event.packageName
+            }
+        }
+        if (lastPkg != null) {
+            lastKnownForegroundPkg = lastPkg
+        }
+        return lastKnownForegroundPkg
     }
 
     override fun onDestroy() {
@@ -698,24 +977,98 @@ object PinSecurityManager {
       description: 'Jetpack Compose Párosító kód megadás, Szülői PIN felület és engedély-beállító',
       content: `package hu.gyerekzar.parental
 
+import android.app.AppOpsManager
 import android.app.admin.DevicePolicyManager
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+data class PermissionSnapshot(
+    val overlayOk: Boolean = false,
+    val accessibilityOk: Boolean = false,
+    val adminOk: Boolean = false,
+    val usageOk: Boolean = false,
+    val batteryOk: Boolean = false
+)
+
+fun checkPermissions(context: Context): PermissionSnapshot {
+    val overlayOk = Settings.canDrawOverlays(context)
+    val adminOk = DeviceAdminReceiver.isActive(context)
+
+    val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+    val usageMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        appOps.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName
+        )
+    }
+    val usageOk = usageMode == AppOpsManager.MODE_ALLOWED
+
+    val enabledServices = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ) ?: ""
+    val accessibilityOk = enabledServices.contains(context.packageName)
+
+    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    val batteryOk = pm.isIgnoringBatteryOptimizations(context.packageName)
+
+    return PermissionSnapshot(
+        overlayOk = overlayOk,
+        accessibilityOk = accessibilityOk,
+        adminOk = adminOk,
+        usageOk = usageOk,
+        batteryOk = batteryOk
+    )
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PolicyRepository.load(this)
         val svc = Intent(this, RemoteSyncService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(svc)
@@ -727,6 +1080,13 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     GyerekZarHomeScreen(
+                        onRequestOverlay = {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:\$packageName")
+                            )
+                            startActivity(intent)
+                        },
                         onRequestDeviceAdmin = {
                             val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
                                 putExtra(
@@ -743,8 +1103,29 @@ class MainActivity : ComponentActivity() {
                         onOpenAccessibility = {
                             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         },
+                        onOpenAppDetails = {
+                            val intent = Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", packageName, null)
+                            )
+                            startActivity(intent)
+                        },
                         onOpenUsageAccess = {
-                            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                            val specific = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                                data = Uri.parse("package:\$packageName")
+                            }
+                            runCatching { startActivity(specific) }.onFailure {
+                                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                            }
+                        },
+                        onRequestBatteryUnrestricted = {
+                            val intent = Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:\$packageName")
+                            )
+                            runCatching { startActivity(intent) }.onFailure {
+                                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
                         }
                     )
                 }
@@ -755,113 +1136,600 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun GyerekZarHomeScreen(
+    onRequestOverlay: () -> Unit,
     onRequestDeviceAdmin: () -> Unit,
     onOpenAccessibility: () -> Unit,
-    onOpenUsageAccess: () -> Unit
+    onOpenAppDetails: () -> Unit,
+    onOpenUsageAccess: () -> Unit,
+    onRequestBatteryUnrestricted: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val httpClient = remember {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
+
     var isPinConfigured by remember { mutableStateOf(PinSecurityManager.isPinConfigured(context)) }
     var isUnlocked by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf(PolicyRepository.getPairingCode(context) ?: "") }
+    var serverUrl by remember { mutableStateOf(PolicyRepository.getServerHttpUrl(context)) }
+    var showServerEdit by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var savedMsg by remember { mutableStateOf<String?>(null) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var policyState by remember { mutableStateOf(PolicyRepository.currentPolicy) }
+    var lastSyncMs by remember { mutableStateOf(PolicyRepository.lastSyncTimestampMs) }
+    var perms by remember { mutableStateOf(checkPermissions(context)) }
+
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updatingApp by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf<Int?>(null) }
+    var remoteVersionCode by remember { mutableStateOf<Int?>(null) }
+    var remoteVersionName by remember { mutableStateOf<String?>(null) }
+    var remoteApkUrl by remember { mutableStateOf<String?>(null) }
+    var updateNotes by remember { mutableStateOf<String?>(null) }
+    var updateStatusMsg by remember { mutableStateOf<String?>(null) }
+    var pendingAutoDownloadUrl by remember { mutableStateOf<String?>(null) }
+    val downloadClient = remember {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun launchApkInstaller(apkFile: File) {
+        val apkUri = FileProvider.getUriForFile(
+            context,
+            "hu.gyerekzar.parental.fileprovider",
+            apkFile
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(installIntent)
+    }
+
+    suspend fun downloadAndInstallApk(apkUrl: String) {
+        val cleanApkUrl = apkUrl.trim()
+        if (!cleanApkUrl.startsWith("http://") && !cleanApkUrl.startsWith("https://")) {
+            updateStatusMsg = "Nincs érvényes APK letöltési link beállítva a szerveren."
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            pendingAutoDownloadUrl = cleanApkUrl
+            updateStatusMsg = "Engedélyezd a 'Telepítés ebből a forrásból' kapcsolót, utána automatikusan elindul a frissítés."
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:\${context.packageName}")
+            )
+            context.startActivity(permIntent)
+            return
+        }
+
+        updatingApp = true
+        updateProgress = 0
+        updateStatusMsg = "Frissítés letöltése folyamatban..."
+
+        val downloadResult = withContext(Dispatchers.IO) {
+            runCatching {
+                val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
+                val outFile = File(updateDir, "gyerekzar-update.apk")
+                val req = Request.Builder().url(cleanApkUrl).get().build()
+                downloadClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("Letöltési hiba (HTTP \${resp.code})")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("Üres válasz a letöltési linkről.")
+                    val total = body.contentLength()
+                    body.byteStream().use { input ->
+                        FileOutputStream(outFile).use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            var copied = 0L
+                            var lastPct = -1
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                output.write(buf, 0, read)
+                                copied += read
+                                if (total > 0L) {
+                                    val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        withContext(Dispatchers.Main) { updateProgress = pct }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (outFile.length() < 100_000L) {
+                    throw IllegalStateException("A letöltött fájl túl kicsi vagy nem érvényes APK.")
+                }
+                val header = ByteArray(2)
+                outFile.inputStream().use { it.read(header) }
+                if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+                    throw IllegalStateException("A letöltött fájl nem érvényes APK csomag.")
+                }
+                outFile
+            }
+        }
+
+        updatingApp = false
+        updateProgress = null
+        downloadResult.onSuccess { file ->
+            updateStatusMsg = "Letöltve! Koppints a megnyíló ablakban a Frissítés gombra."
+            runCatching { launchApkInstaller(file) }.onFailure { err ->
+                updateStatusMsg = "Nem sikerült elindítani a telepítőt: \${err.message}"
+            }
+        }.onFailure { err ->
+            updateStatusMsg = "Frissítési hiba: \${err.message ?: "Ismeretlen hiba"}"
+        }
+    }
+
+    suspend fun checkForAppUpdate(silent: Boolean = false) {
+        val cleanUrl = serverUrl.trim().trimEnd('/')
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) return
+        checkingUpdate = true
+        if (!silent) updateStatusMsg = "Frissítések ellenőrzése..."
+        val checkResult = withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url("\$cleanUrl/api/android/version").get().build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful || !raw.trimStart().startsWith("{")) {
+                        throw IllegalStateException("Nem érhető el a verzióinformáció (HTTP \${resp.code}).")
+                    }
+                    val obj = JSONObject(raw)
+                    val code = obj.optInt("versionCode", BuildConfig.VERSION_CODE)
+                    val name = obj.optString("versionName", BuildConfig.VERSION_NAME)
+                    val url = obj.optString("apkDownloadUrl", "").trim().ifBlank { null }
+                    val notes = obj.optString("notes", "").trim().ifBlank { null }
+                    listOf(code, name, url, notes)
+                }
+            }
+        }
+        checkingUpdate = false
+        checkResult.onSuccess { info ->
+            val code = info[0] as Int
+            val name = info[1] as String
+            val url = info[2] as String?
+            val notes = info[3] as String?
+            remoteVersionCode = code
+            remoteVersionName = name
+            remoteApkUrl = url
+            updateNotes = notes
+            if (code > BuildConfig.VERSION_CODE) {
+                updateStatusMsg = "Új verzió érhető el: v\$name!"
+            } else if (!silent) {
+                updateStatusMsg = "Naprakész: a legújabb verzió (v\${BuildConfig.VERSION_NAME}) fut."
+            }
+        }.onFailure { err ->
+            if (!silent) {
+                updateStatusMsg = "Ellenőrzés sikertelen: \${err.message ?: "Hálózati hiba"}"
+            }
+        }
+    }
+
+    LaunchedEffect(isUnlocked) {
+        if (isUnlocked) {
+            checkForAppUpdate(silent = true)
+        }
+    }
+
+    DisposableEffect(context) {
+        val owner = context as? LifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                perms = checkPermissions(context)
+                policyState = PolicyRepository.load(context)
+                lastSyncMs = PolicyRepository.lastSyncTimestampMs
+                val pending = pendingAutoDownloadUrl
+                if (pending != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls())) {
+                    pendingAutoDownloadUrl = null
+                    scope.launch { downloadAndInstallApk(pending) }
+                }
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose {
+            owner?.lifecycle?.removeObserver(observer)
+        }
+    }
+
+    suspend fun performPairAndSync(code: String, url: String) {
+        val cleanCode = code.trim()
+        val cleanUrl = url.trim().trimEnd('/')
+        if (cleanCode.length != 6) {
+            errorMsg = "A párosító kódnak pontosan 6 számjegyből kell állnia."
+            return
+        }
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            errorMsg = "Érvénytelen szervercím (https://...-val kezdődjön)."
+            return
+        }
+
+        busy = true
+        errorMsg = null
+        statusMsg = "Kapcsolódás a szülői szerverhez..."
+
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                PolicyRepository.setServerHttpUrl(context, cleanUrl)
+                val bodyJson = JSONObject().apply {
+                    put("pairingCode", cleanCode)
+                    put("deviceModel", Build.MODEL ?: "Android telefon")
+                }
+                val req = Request.Builder()
+                    .url("\$cleanUrl/api/device/pair")
+                    .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val errText = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                        throw IllegalStateException(
+                            if (!errText.isNullOrBlank()) errText else "Szerver hiba (HTTP \${resp.code})"
+                        )
+                    }
+                    if (!raw.trimStart().startsWith("{")) {
+                        throw IllegalStateException(
+                            "A szerver nem JSON választ adott — ellenőrizd, hogy a megosztott (ais-pre) címet adtad-e meg."
+                        )
+                    }
+                    val devObj = JSONObject(raw).optJSONObject("device")
+                        ?: throw IllegalStateException("Hiányzó készülékadat a válaszból.")
+                    PolicyRepository.setPairingCode(context, cleanCode)
+                    PolicyRepository.updateFromDeviceJson(context, devObj.toString())
+                }
+            }
+        }
+
+        busy = false
+        result.onSuccess { synced ->
+            policyState = synced
+            lastSyncMs = PolicyRepository.lastSyncTimestampMs
+            val blockedCount = synced.apps.count { it.status == "blocked" }
+            statusMsg = "Sikeresen összekapcsolva: \${synced.deviceName} (\$blockedCount tiltott app szinkronizálva)"
+            val svc = Intent(context, RemoteSyncService::class.java).apply {
+                action = RemoteSyncService.ACTION_SYNC_NOW
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(svc)
+            } else {
+                context.startService(svc)
+            }
+        }.onFailure { err ->
+            statusMsg = null
+            errorMsg = err.message ?: "Nem sikerült kapcsolódni a szerverhez."
+        }
+    }
+
+    val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .verticalScroll(scrollState)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("GyerekZár — Szülői Felügyelet", style = MaterialTheme.typography.headlineSmall)
+        Text("GyerekZár — Gyerek telefon beállítás", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
         if (!isPinConfigured) {
-            Text("1. lépés: Állítson be egy 4–8 számjegyű helyi szülői PIN-kódot ezen a telefonon.")
+            Text("1. lépés: Állíts be egy 4–8 számjegyű helyi PIN-kódot (ez védi a GyerekZár beállításait ezen a telefonon).")
             OutlinedTextField(
                 value = pinInput,
-                onValueChange = { pinInput = it },
-                label = { Text("Új szülői PIN-kód") },
-                visualTransformation = PasswordVisualTransformation()
+                onValueChange = { pinInput = it.filter { ch -> ch.isDigit() }.take(8) },
+                label = { Text("Új PIN-kód (4–8 szám)") },
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
             )
-            Button(onClick = {
-                if (PinSecurityManager.setPin(context, pinInput)) {
-                    isPinConfigured = true
-                    isUnlocked = true
-                    pinInput = ""
-                    errorMsg = null
-                } else {
-                    errorMsg = "A PIN-kódnak 4–8 számjegyből kell állnia."
-                }
-            }) {
-                Text("PIN mentése")
+            Button(
+                onClick = {
+                    if (PinSecurityManager.setPin(context, pinInput)) {
+                        isPinConfigured = true
+                        isUnlocked = true
+                        pinInput = ""
+                        errorMsg = null
+                    } else {
+                        errorMsg = "A PIN-kódnak 4–8 számjegyből kell állnia."
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("PIN mentése és tovább")
             }
         } else if (!isUnlocked) {
-            Text("Adja meg a szülői PIN-kódot a telefon beállításainak eléréséhez.")
+            Text("Add meg a helyi szülői PIN-kódot a beállításokhoz.")
             OutlinedTextField(
                 value = pinInput,
-                onValueChange = { pinInput = it },
+                onValueChange = { pinInput = it.filter { ch -> ch.isDigit() }.take(8) },
                 label = { Text("Szülői PIN") },
-                visualTransformation = PasswordVisualTransformation()
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
             )
-            Button(onClick = {
-                if (PinSecurityManager.verifyPin(context, pinInput)) {
-                    isUnlocked = true
-                    pinInput = ""
-                    errorMsg = null
-                } else {
-                    errorMsg = "Hibás PIN-kód."
-                }
-            }) {
+            Button(
+                onClick = {
+                    if (PinSecurityManager.verifyPin(context, pinInput)) {
+                        isUnlocked = true
+                        pinInput = ""
+                        errorMsg = null
+                        perms = checkPermissions(context)
+                    } else {
+                        errorMsg = "Hibás PIN-kód."
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text("Belépés")
             }
         } else {
-            Text("2. lépés: Párosítás a szülői felülettel", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = pairingCode,
-                onValueChange = { pairingCode = it },
-                label = { Text("6 jegyű párosító kód (a szülői felületről)") }
-            )
-            Button(onClick = {
-                PolicyRepository.setPairingCode(context, pairingCode)
-                savedMsg = "Párosító kód elmentve ($pairingCode). A szinkronizálás elindult."
-            }) {
-                Text("Készülék összekapcsolása")
+            // STEP 1: PAIRING & SYNC STATUS
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("1. Összekapcsolás a szülői fiókkal", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+
+                    OutlinedTextField(
+                        value = pairingCode,
+                        onValueChange = { pairingCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                        label = { Text("6 jegyű párosító kód (a szülői oldalról)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { scope.launch { performPairAndSync(pairingCode, serverUrl) } },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (busy) "Kapcsolódás..." else "Összekapcsolás")
+                        }
+                        if (policyState.deviceId.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { scope.launch { performPairAndSync(pairingCode, serverUrl) } },
+                                enabled = !busy
+                            ) {
+                                Text("Frissítés")
+                            }
+                        }
+                    }
+
+                    TextButton(onClick = { showServerEdit = !showServerEdit }) {
+                        Text(if (showServerEdit) "Szervercím elrejtése" else "Szervercím megtekintése / módosítása")
+                    }
+                    if (showServerEdit) {
+                        OutlinedTextField(
+                            value = serverUrl,
+                            onValueChange = { serverUrl = it },
+                            label = { Text("Szülői szerver címe") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (statusMsg != null) {
+                        Text(statusMsg!!, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                    }
+
+                    val blockedApps = policyState.apps.filter { it.status == "blocked" }.map { it.appName }
+                    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+                    val syncTimeStr = if (lastSyncMs > 0L) timeFmt.format(Date(lastSyncMs)) else "még nem volt"
+                    if (policyState.deviceId.isNotBlank()) {
+                        Text(
+                            "✓ Kapcsolódva: \${policyState.deviceName} · Limit: \${policyState.dailyLimitMinutes}p · Utolsó szinkron: \$syncTimeStr",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            if (blockedApps.isEmpty()) "Tiltott appok: nincs" else "Tiltott appok (\${blockedApps.size}): \${blockedApps.joinToString(", ")}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            "✗ Még nincs élő kapcsolat a szerverrel.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
 
-            if (savedMsg != null) {
-                Text(savedMsg!!, color = MaterialTheme.colorScheme.primary)
+            // STEP 2: PERMISSIONS WITH LIVE CHECKS
+            val readyCount = listOf(perms.accessibilityOk, perms.overlayOk, perms.adminOk, perms.usageOk).count { it }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "2. Szükséges engedélyek (\$readyCount / 4 kész)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Az appok (pl. Facebook, Instagram) blokkolásához a piros X-szel jelölt sorokra koppintva kapcsold be őket:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+
+                    PermissionRowButton(
+                        title = "1. Megjelenítés más appok felett",
+                        ok = perms.overlayOk,
+                        subtitle = "Ettől ugrik fel a tiltó képernyő a Facebook/Instagram elé.",
+                        onClick = onRequestOverlay
+                    )
+
+                    PermissionRowButton(
+                        title = "2. Alkalmazásfigyelő (Kisegítő lehetőségek)",
+                        ok = perms.accessibilityOk,
+                        subtitle = "Kisegítő lehetőségek -> Telepített appok -> GyerekZár -> BE.",
+                        onClick = onOpenAccessibility
+                    )
+
+                    if (!perms.accessibilityOk) {
+                        OutlinedButton(
+                            onClick = onOpenAppDetails,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Ha szürke a kapcsoló: App infó (⋮ -> Korlátozott beállítás eng.)")
+                        }
+                    }
+
+                    PermissionRowButton(
+                        title = "3. Eszközadminisztrátor",
+                        ok = perms.adminOk,
+                        subtitle = "Távoli lezáráshoz és törlésvédelemhez.",
+                        onClick = onRequestDeviceAdmin
+                    )
+
+                    PermissionRowButton(
+                        title = "4. Használati adatok hozzáférés",
+                        ok = perms.usageOk,
+                        subtitle = "Napi percek számolásához és háttérfigyeléshez.",
+                        onClick = onOpenUsageAccess
+                    )
+
+                    PermissionRowButton(
+                        title = "5. Akkumulátor: Korlátlan (ajánlott)",
+                        ok = perms.batteryOk,
+                        subtitle = "Hogy a telefon ne állítsa le a háttérben.",
+                        onClick = onRequestBatteryUnrestricted
+                    )
+                }
             }
 
-            val policy = PolicyRepository.currentPolicy
-            Text("Készülék: \${policy.deviceName} · Limit: \${policy.dailyLimitMinutes} perc")
+            // STEP 3: IN-APP SELF-UPDATE
+            val hasNewerVersion = remoteVersionCode != null && remoteVersionCode!! > BuildConfig.VERSION_CODE
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "3. Alkalmazás frissítése (v\${BuildConfig.VERSION_NAME})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "A frissítés felültelepíti az appot — a PIN-kód, az összekapcsolás és az engedélyek megmaradnak.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
-            HorizontalDivider()
-            Text("3. lépés: Kötelező Android jogosultságok:", style = MaterialTheme.typography.titleMedium)
+                    if (hasNewerVersion && remoteApkUrl != null) {
+                        Text(
+                            "Új verzió érhető el: v\$remoteVersionName" + (if (updateNotes != null) " — \$updateNotes" else ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Button(
+                            onClick = { scope.launch { downloadAndInstallApk(remoteApkUrl!!) } },
+                            enabled = !updatingApp && !checkingUpdate,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (updatingApp) "Letöltés (\${updateProgress ?: 0}%)..." else "Frissítés letöltése és telepítése")
+                        }
+                    } else if (hasNewerVersion && remoteApkUrl == null) {
+                        Text(
+                            "Új verzió érhető el (v\$remoteVersionName), de a szerveren nincs beállítva közvetlen APK letöltési link (PUBLIC_APK_URL).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
 
-            Button(onClick = onRequestDeviceAdmin, modifier = Modifier.fillMaxWidth()) {
-                Text("1. Eszközadminisztrátor engedélyezése")
+                    if (updatingApp) {
+                        if (updateProgress != null) {
+                            LinearProgressIndicator(
+                                progress = { (updateProgress!! / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { scope.launch { checkForAppUpdate(silent = false) } },
+                            enabled = !checkingUpdate && !updatingApp,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (checkingUpdate) "Ellenőrzés..." else "Frissítés ellenőrzése")
+                        }
+                        if (!hasNewerVersion && remoteApkUrl != null) {
+                            OutlinedButton(
+                                onClick = { scope.launch { downloadAndInstallApk(remoteApkUrl!!) } },
+                                enabled = !checkingUpdate && !updatingApp
+                            ) {
+                                Text("Újratelepítés")
+                            }
+                        }
+                    }
+
+                    if (updateStatusMsg != null) {
+                        Text(
+                            updateStatusMsg!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
-            Button(onClick = onOpenAccessibility, modifier = Modifier.fillMaxWidth()) {
-                Text("2. Kisegítő lehetőségek (App-szűrő) bekapcsolása")
-            }
-            Button(onClick = onOpenUsageAccess, modifier = Modifier.fillMaxWidth()) {
-                Text("3. Használati adatok hozzáférés engedélyezése")
-            }
-            OutlinedButton(onClick = { isUnlocked = false }, modifier = Modifier.fillMaxWidth()) {
-                Text("Szülői felület lezárása")
+
+            OutlinedButton(
+                onClick = { isUnlocked = false },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Beállítások lezárása PIN-nel")
             }
         }
 
         if (errorMsg != null) {
-            Text(errorMsg!!, color = MaterialTheme.colorScheme.error)
+            Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
+    }
+}
+
+@Composable
+fun PermissionRowButton(
+    title: String,
+    ok: Boolean,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Button(
+            onClick = onClick,
+            colors = if (ok) {
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            } else {
+                ButtonDefaults.buttonColors()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (ok) "✓ \$title (Bekapcsolva)" else "✗ \$title (Bekapcsolás)")
+        }
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 class LockOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val reason = intent.getStringExtra("BLOCK_REASON") ?: "A készülék jelenleg zárolva van."
+        renderOverlay(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        renderOverlay(intent)
+    }
+
+    private fun renderOverlay(intent: Intent) {
+        val reason = intent.getStringExtra("BLOCK_REASON") ?: "A készülék vagy alkalmazás jelenleg zárolva van."
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -870,7 +1738,7 @@ class LockOverlayActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Készülék zárolva", style = MaterialTheme.typography.headlineMedium)
+                        Text("GyerekZár — Zárolva", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(reason, style = MaterialTheme.typography.bodyLarge)
                         Spacer(modifier = Modifier.height(24.dp))
@@ -931,16 +1799,16 @@ jobs:
       - name: Build Debug APK (közvetlen telepítéshez)
         run: |
           gradle assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk GyerekZar.apk
+          cp app/build/outputs/apk/debug/app-debug.apk gyerekzar.apk
       - uses: actions/upload-artifact@v4
         with:
           name: GyerekZar-APK
-          path: GyerekZar.apk
+          path: gyerekzar.apk
       - name: Publish public direct APK download link
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload latest GyerekZar.apk --clobber || gh release create latest GyerekZar.apk --title "GyerekZar Android APK" --notes "Play Aruhaz nelkuli telepito" --latest
+          gh release upload latest gyerekzar.apk --clobber || gh release create latest gyerekzar.apk --title "GyerekZar Android APK" --notes "Play Aruhaz nelkuli telepito" --latest
 `,
     },
     {
@@ -954,9 +1822,9 @@ Ez a projekt egy teljes, Google Play Services és Play Store regisztrációtól 
 ## 1. Közvetlen nyilvános APK letöltési link létrehozása (egyszeri lépés a tulajdonosnak)
 
 1. Töltsd fel ezt a mappát egy új, nyilvános GitHub tárolóba (\`main\` ágra).
-2. A GitHub **Actions** 2 perc alatt automatikusan lefordítja a \`GyerekZar.apk\` fájlt és létrehozza a **Releases** kiadást.
+2. A GitHub **Actions** 2 perc alatt automatikusan lefordítja a \`gyerekzar.apk\` fájlt és létrehozza a **Releases** kiadást.
 3. A szülőknek szóló, bejelentkezés nélkül kattintható közvetlen letöltési link ez lesz:
-   \`https://github.com/<felhasznalonev>/<repo-neve>/releases/latest/download/GyerekZar.apk\`
+   \`https://github.com/<felhasznalonev>/<repo-neve>/releases/latest/download/gyerekzar.apk\`
 4. Ezt a linket mentsd el a GyerekZár webes felületen a **Telepítés és letöltés** fül alján (vagy a \`PUBLIC_APK_URL\` környezeti változóba), így a szülők már csak egyetlen letöltő gombot látnak!
 
 *(Alternatíva saját számítógépen: nyisd meg a mappát Android Studio-ban → **Build → Build APK(s)** → \`app/build/outputs/apk/debug/app-debug.apk\`.)*
