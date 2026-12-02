@@ -35,22 +35,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-          - name: Cache Android debug signing key
+      - name: Cache Android debug signing key
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: gyerekzar-debug-keystore-v1
-      - name: Build GyerekZar.apk
+      - name: Build gyerekzar.apk
         working-directory: android-dist
         run: |
           gradle assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../GyerekZar.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../gyerekzar.apk
       - uses: actions/upload-artifact@v4
         with:
           name: GyerekZar-APK
-          path: GyerekZar.apk
+          path: gyerekzar.apk
       - name: Publish public direct APK download link
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload latest GyerekZar.apk --clobber || gh release create latest GyerekZar.apk --title "GyerekZar Android APK" --notes "Play Aruhaz nelkuli telepito" --latest
+          gh release upload latest gyerekzar.apk --clobber || gh release create latest gyerekzar.apk --title "GyerekZar Android APK" --notes "Play Aruhaz nelkuli telepito" --latest
