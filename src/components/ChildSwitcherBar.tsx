@@ -83,44 +83,46 @@ export const ChildSwitcherBar: React.FC<ChildSwitcherBarProps> = ({
                     onSelectDevice(dev.id);
                   }
                 }}
-                className={`group flex items-center gap-3 px-4 py-2.5 rounded-xl border cursor-pointer transition-colors ${
+                className={`group w-full sm:w-auto flex items-center justify-between sm:justify-start gap-3 px-4 py-2.5 rounded-xl border cursor-pointer transition-colors ${
                   isSelected
                     ? 'bg-white border-blue-700 ring-1 ring-blue-700'
                     : 'bg-white border-slate-200 hover:border-slate-300'
                 }`}
               >
-                <div
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                    dev.remoteLock.isLocked
-                      ? 'bg-red-50 text-red-600'
-                      : isSelected
-                        ? 'bg-blue-50 text-blue-700'
-                        : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {dev.remoteLock.isLocked ? (
-                    <Lock className="w-4 h-4" />
-                  ) : (
-                    <Smartphone className="w-4 h-4" />
-                  )}
-                </div>
-
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                    <span className="truncate">{dev.deviceName}</span>
-                    <span className="text-xs font-normal text-slate-500">· {dev.childName}</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      dev.remoteLock.isLocked
+                        ? 'bg-red-50 text-red-600'
+                        : isSelected
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {dev.remoteLock.isLocked ? (
+                      <Lock className="w-4 h-4" />
+                    ) : (
+                      <Smartphone className="w-4 h-4" />
+                    )}
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                    <span>
-                      {dev.schedule.usedScreenTimeTodayMinutes}/
-                      {dev.schedule.dailyScreenTimeLimitMinutes}p
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>Kód: {dev.pairingCode}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className={dev.remoteLock.isLocked ? 'text-red-600 font-sans font-medium' : 'text-emerald-700 font-sans font-medium'}>
-                      {dev.remoteLock.isLocked ? 'Zárolva' : 'Aktív'}
-                    </span>
+
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 text-sm font-semibold text-slate-900">
+                      <span className="truncate">{dev.deviceName}</span>
+                      <span className="text-xs font-normal text-slate-500">· {dev.childName}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 font-mono tabular-nums">
+                      <span>
+                        {dev.schedule.usedScreenTimeTodayMinutes}/
+                        {dev.schedule.dailyScreenTimeLimitMinutes}p
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>Kód: {dev.pairingCode}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={dev.remoteLock.isLocked ? 'text-red-600 font-sans font-medium' : 'text-emerald-700 font-sans font-medium'}>
+                        {dev.remoteLock.isLocked ? 'Zárolva' : 'Aktív'}
+                      </span>
+                    </div>
                   </div>
                 </div>
 

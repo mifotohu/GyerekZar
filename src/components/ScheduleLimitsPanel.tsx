@@ -80,7 +80,7 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
 
   return (
     <form onSubmit={handleSave} className="space-y-6">
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
@@ -257,7 +257,7 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors"
           >
             <Save className="w-4 h-4" />
             {saving ? 'Mentés...' : 'Szabályok mentése'}

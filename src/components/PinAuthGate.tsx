@@ -82,14 +82,19 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
-      {/* Public Top Bar — 3 Zones */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-8">
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            GyerekZár
-          </span>
+      {/* Public Top Bar — Responsive on Mobile & Desktop */}
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sm:py-4">
+        <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-3 md:gap-6">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+              GyerekZár
+            </span>
+            <div className="flex items-center gap-2 md:hidden">
+              <PWAInstallButton compact />
+            </div>
+          </div>
 
-          <nav className="flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav className="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm font-medium text-slate-600 overflow-x-auto pb-1 md:pb-0">
             <button
               type="button"
               onClick={() => setPublicView('auth')}
@@ -111,13 +116,13 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
             <button
               type="button"
               onClick={onOpenChildMode}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 pb-0.5"
             >
               Gyerek telefon teszt
             </button>
           </nav>
 
-          <div className="hidden sm:flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center gap-2 shrink-0">
             <PWAInstallButton compact />
             <button
               type="button"
@@ -132,7 +137,7 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
       </header>
 
       {publicView === 'install' ? (
-        <main className="flex-1 max-w-5xl w-full mx-auto p-6">
+        <main className="flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6">
           <AndroidApkExportPanel
             device={sampleDevice}
             isPublicPreview
@@ -141,8 +146,8 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
           />
         </main>
       ) : (
-        <main className="flex-1 flex flex-col items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8">
+        <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-5 sm:p-8">
             <div className="flex items-center gap-3 mb-5">
               <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
                 {authMode === 'login' ? (

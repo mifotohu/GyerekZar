@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Lock, Shield, Smartphone, Unlock, ArrowLeft, ExternalLink, Link2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Lock, Shield, Smartphone, Unlock, ArrowLeft, ExternalLink, Link2 } from 'lucide-react';
 import type { AppRule, ChildDevice, FamilyPolicySnapshot } from '../types/parental';
 import { childDeviceTickApi, childPinUnlockApi, pairChildDeviceApi } from '../lib/api';
 
@@ -41,6 +41,8 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
   const [pairingInput, setPairingInput] = useState('');
   const [pairingMsg, setPairingMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [flashUntilMs, setFlashUntilMs] = useState<number | null>(null);
+  const triggeredWarningsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -50,6 +52,8 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
   useEffect(() => {
     setActiveApp(null);
     setBlockBanner(null);
+    setFlashUntilMs(null);
+    triggeredWarningsRef.current.clear();
   }, [device.id]);
 
   const remainingMs =
@@ -57,16 +61,58 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
       ? Math.max(0, device.remoteLock.lockUntil - nowMs)
       : 0;
 
-  const isDailyLimitReached =
-    device.schedule.usedScreenTimeTodayMinutes >= device.schedule.dailyScreenTimeLimitMinutes;
+  const remainingDailyMinutes = Math.max(
+    0,
+    device.schedule.dailyScreenTimeLimitMinutes - device.schedule.usedScreenTimeTodayMinutes
+  );
+
+  const isDailyLimitReached = remainingDailyMinutes <= 0;
 
   const isDeviceLocked = device.remoteLock.isLocked || isDailyLimitReached;
 
   useEffect(() => {
     if (isDeviceLocked) {
       setActiveApp(null);
+      setFlashUntilMs(null);
     }
   }, [isDeviceLocked]);
+
+  useEffect(() => {
+    if (isDeviceLocked || remainingDailyMinutes <= 0) {
+      return;
+    }
+
+    // Re-arm thresholds if parent increased the limit or reset usage
+    for (const threshold of [5, 3, 1]) {
+      if (remainingDailyMinutes > threshold) {
+        triggeredWarningsRef.current.delete(threshold);
+      }
+    }
+
+    if (remainingDailyMinutes > 5) {
+      setFlashUntilMs(null);
+      return;
+    }
+
+    const milestone = remainingDailyMinutes <= 1 ? 1 : remainingDailyMinutes <= 3 ? 3 : 5;
+    if (!triggeredWarningsRef.current.has(milestone)) {
+      // Mark bypassed higher milestones as seen so earlier ones don't re-trigger
+      for (const t of [5, 3, 1]) {
+        if (t >= milestone) {
+          triggeredWarningsRef.current.add(t);
+        }
+      }
+      // 10 seconds gentle red pulse, then disappear
+      setFlashUntilMs(Date.now() + 10_000);
+    }
+  }, [isDeviceLocked, remainingDailyMinutes]);
+
+  const showLowTimeWarning =
+    !isDeviceLocked &&
+    remainingDailyMinutes > 0 &&
+    remainingDailyMinutes <= 5 &&
+    flashUntilMs !== null &&
+    nowMs < flashUntilMs;
 
   const handlePairByCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,6 +264,22 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
               <span>{wsConnected ? 'AKTÍV' : 'OFFLINE'}</span>
             </div>
 
+            {/* Discreet Upper-Third Low Screen-Time Warning Bar (5 / 3 / 1 min, 10s pulse then hidden) */}
+            {showLowTimeWarning && (
+              <div className="px-3 pt-2.5 bg-slate-50">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="w-full px-3.5 py-2 rounded-lg border text-white flex items-center justify-center gap-2 animate-gentle-red-pulse"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-100" />
+                  <span className="text-xs font-semibold tracking-tight">
+                    {remainingDailyMinutes} perced maradt!
+                  </span>
+                </div>
+              </div>
+            )}
+
             {isDeviceLocked ? (
               <div className="flex-1 bg-slate-950 text-white p-6 flex flex-col justify-between">
                 <div className="pt-8 text-center space-y-4">
@@ -306,14 +368,24 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleOpenApp(activeApp, 5)}
-                      className="mt-2 w-full py-2 px-3 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg transition-colors"
-                    >
-                      +5 perc használat szimulálása
-                    </button>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleOpenApp(activeApp, 1)}
+                        className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg transition-colors"
+                      >
+                        +1 perc szimulálása
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleOpenApp(activeApp, 5)}
+                        className="py-2 px-3 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-lg transition-colors"
+                      >
+                        +5 perc szimulálása
+                      </button>
+                    </div>
                   </div>
                 </div>
 

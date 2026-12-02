@@ -130,7 +130,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Plain-Language Pairing Banner */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
             <Link2 className="w-5 h-5" />
@@ -153,7 +153,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-4 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg shrink-0">
+        <div className="flex items-center justify-between sm:justify-start gap-4 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg shrink-0">
           <div>
             <div className="text-[11px] font-medium text-slate-500">Összekapcsoló kód</div>
             <div className="text-xl font-mono tabular-nums font-bold tracking-widest text-slate-900">
@@ -167,7 +167,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
       </section>
 
       {/* Primary Focal Panel: Remote Lock & Lock Duration */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6">
+      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
           <div className="space-y-2 max-w-xl">
             <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -304,7 +304,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <button
                 type="button"
                 disabled={submitting}

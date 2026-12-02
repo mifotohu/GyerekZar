@@ -34,7 +34,7 @@ import {
   buildAndroidProjectZip,
   generateAndroidProjectFiles,
 } from './server/androidProjectGenerator.ts';
-import { generateInstallGuideHtml } from './server/installGuideGenerator.ts';
+import { generateInstallGuideText } from './server/installGuideGenerator.ts';
 import type { AppCategory, AppFilterStatus } from './src/types/parental.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -386,16 +386,16 @@ app.get('/api/android-files', (req: Request, res: Response) => {
 
 app.get('/api/telepitesi-utmutato', (req: Request, res: Response) => {
   const serverUrl = resolvePublicServerUrl(req);
-  const html = generateInstallGuideHtml({
+  const text = generateInstallGuideText({
     serverUrl,
     apkDownloadUrl: getApkDownloadUrl(),
   });
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader(
     'Content-Disposition',
-    'attachment; filename="GyerekZar-Telepitesi-Utmutato.html"'
+    'attachment; filename="GyerekZar-Telepitesi-Utmutato.txt"'
   );
-  res.send(html);
+  res.send(text);
 });
 
 app.get('/api/android-project.zip', async (req: Request, res: Response) => {
