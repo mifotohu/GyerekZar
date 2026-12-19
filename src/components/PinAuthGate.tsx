@@ -1,26 +1,25 @@
 import React, { useState } from 'react';
-import { Delete, Download, KeyRound, Smartphone, UserPlus } from 'lucide-react';
-import type { ChildDevice, ParentProfile } from '../types/parental';
+import { Delete } from 'lucide-react';
+import type { ParentProfile } from '../types/parental';
 import { loginWithPinApi, setupInitialPinApi } from '../lib/api';
 import { AndroidApkExportPanel } from './AndroidApkExportPanel';
-import { PWAInstallButton } from './PWAInstallButton';
 
 interface PinAuthGateProps {
   pinConfigured: boolean;
   usingEnvOverride: boolean;
   parentProfile: ParentProfile | null;
-  sampleDevice: ChildDevice;
+  serverUrl?: string;
+  apkDownloadUrl?: string | null;
   onAuthenticated: (token: string) => void;
-  onOpenChildMode: () => void;
 }
 
 export const PinAuthGate: React.FC<PinAuthGateProps> = ({
   pinConfigured,
   usingEnvOverride,
   parentProfile,
-  sampleDevice,
+  serverUrl,
+  apkDownloadUrl = null,
   onAuthenticated,
-  onOpenChildMode,
 }) => {
   const [publicView, setPublicView] = useState<'auth' | 'install'>('auth');
   const [authMode, setAuthMode] = useState<'register' | 'login'>(
@@ -28,7 +27,6 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
   );
 
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +55,7 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
 
     if (authMode === 'register') {
       if (name.trim().length < 2) {
-        setError('Kérjük, adja meg a szülő nevét.');
+        setError('Kérjük, adja meg a nevét.');
         return;
       }
       if (pin !== confirmPin) {
@@ -71,107 +69,99 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
       const result =
         authMode === 'login'
           ? await loginWithPinApi(pin)
-          : await setupInitialPinApi({ pin, name, email });
+          : await setupInitialPinApi({ pin, name });
       onAuthenticated(result.token);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Hitelesítési hiba történt.');
+      setError(err instanceof Error ? err.message : 'Hibás PIN-kód vagy hálózati hiba.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
-      {/* Public Top Bar — Responsive on Mobile & Desktop */}
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sm:py-4">
-        <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-3 md:gap-6">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-              GyerekZár
-            </span>
-            <div className="flex items-center gap-2 md:hidden">
-              <PWAInstallButton compact />
-            </div>
-          </div>
+    <div className="min-h-screen bg-slate-50 flex flex-col">
+      {/* Clean 3-zone Top Bar */}
+      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center">
+        <div className="max-w-5xl w-full mx-auto flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => setPublicView('auth')}
+            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          >
+            GyerekZár
+          </button>
 
-          <nav className="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm font-medium text-slate-600 overflow-x-auto pb-1 md:pb-0">
+          <nav className="flex items-center gap-6 text-sm font-medium text-slate-600">
             <button
               type="button"
               onClick={() => setPublicView('auth')}
-              className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-                publicView === 'auth' ? 'text-blue-700 border-b-2 border-blue-700' : ''
+              className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 ${
+                publicView === 'auth' ? 'text-blue-700 font-semibold' : ''
               }`}
             >
-              {pinConfigured ? 'Szülői belépés' : 'Szülői regisztráció'}
+              Belépés
             </button>
             <button
               type="button"
               onClick={() => setPublicView('install')}
-              className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-                publicView === 'install' ? 'text-blue-700 border-b-2 border-blue-700' : ''
+              className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 ${
+                publicView === 'install' ? 'text-blue-700 font-semibold' : ''
               }`}
             >
-              Telepítés és letöltés
-            </button>
-            <button
-              type="button"
-              onClick={onOpenChildMode}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 pb-0.5"
-            >
-              Gyerek telefon teszt
+              Telepítés
             </button>
           </nav>
 
-          <div className="hidden md:flex items-center gap-2 shrink-0">
-            <PWAInstallButton compact />
-            <button
-              type="button"
-              onClick={() => setPublicView('install')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Telepítés és APK
-            </button>
+          <div className="hidden sm:block shrink-0">
+            {apkDownloadUrl ? (
+              <a
+                href={apkDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                APK letöltése
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPublicView('install')}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                Útmutató
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {publicView === 'install' ? (
-        <main className="flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6">
+        <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
           <AndroidApkExportPanel
-            device={sampleDevice}
+            serverUrl={serverUrl}
+            initialApkUrl={apkDownloadUrl}
             isPublicPreview
             onOpenAuth={() => setPublicView('auth')}
-            onOpenChildMode={onOpenChildMode}
           />
         </main>
       ) : (
-        <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-5 sm:p-8">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
-                {authMode === 'login' ? (
-                  <KeyRound className="w-5 h-5" />
-                ) : (
-                  <UserPlus className="w-5 h-5" />
-                )}
-              </div>
-              <div>
-                <h1 className="text-xl font-semibold text-slate-900">
-                  {authMode === 'login' ? 'Szülői belépés' : 'Szülői regisztráció'}
-                </h1>
-                <p className="text-sm text-slate-500">
-                  {authMode === 'login'
-                    ? parentProfile
-                      ? `Üdvözöljük, ${parentProfile.name}! Adja meg a szülői PIN-kódot.`
-                      : 'Adja meg a beállított szülői PIN-kódot.'
-                    : 'Hozza létre szülői fiókját és válasszon egy 4–8 számjegyű PIN-kódot.'}
-                </p>
-              </div>
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="max-w-sm w-full bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
+            <div className="space-y-1 text-center">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                {authMode === 'login' ? 'Szülői belépés' : 'Első beállítás'}
+              </h1>
+              <p className="text-sm text-slate-600">
+                {authMode === 'login'
+                  ? parentProfile
+                    ? `Üdvözöljük, ${parentProfile.name}!`
+                    : 'Adja meg a szülői PIN-kódot.'
+                  : 'Válasszon egy 4–8 számjegyű PIN-kódot a szülői vezérlő védelméhez.'}
+              </p>
             </div>
 
             {!pinConfigured && usingEnvOverride && (
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg mb-5">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                 <button
                   type="button"
                   onClick={() => {
@@ -180,11 +170,11 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
                   }}
                   className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors ${
                     authMode === 'register'
-                      ? 'bg-white text-slate-900 shadow-sm'
+                      ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Új regisztráció
+                  Új fiók
                 </button>
                 <button
                   type="button"
@@ -194,7 +184,7 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
                   }}
                   className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors ${
                     authMode === 'login'
-                      ? 'bg-white text-slate-900 shadow-sm'
+                      ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -205,49 +195,28 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
 
             <form onSubmit={handleSubmit} className="space-y-4">
               {authMode === 'register' && (
-                <>
-                  <div>
-                    <label htmlFor="parent-name" className="block text-sm font-medium text-slate-700 mb-1">
-                      Szülő neve
-                    </label>
-                    <input
-                      id="parent-name"
-                      type="text"
-                      required
-                      value={name}
-                      onChange={(e) => {
-                        setError(null);
-                        setName(e.target.value);
-                      }}
-                      placeholder="Pl. Kovács Péter"
-                      className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="parent-email" className="block text-sm font-medium text-slate-700 mb-1">
-                      E-mail cím (opcionális)
-                    </label>
-                    <input
-                      id="parent-email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => {
-                        setError(null);
-                        setEmail(e.target.value);
-                      }}
-                      placeholder="szulo@pelda.hu"
-                      className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  </div>
-                </>
+                <div>
+                  <label htmlFor="parent-name" className="block text-xs font-medium text-slate-700 mb-1">
+                    Az Ön neve
+                  </label>
+                  <input
+                    id="parent-name"
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => {
+                      setError(null);
+                      setName(e.target.value);
+                    }}
+                    placeholder="Pl. Péter"
+                    className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
               )}
 
               <div>
-                <label htmlFor="parent-pin" className="block text-sm font-medium text-slate-700 mb-1.5">
-                  {authMode === 'login'
-                    ? 'Szülői PIN-kód'
-                    : 'Választott szülői PIN-kód (4–8 számjegy)'}
+                <label htmlFor="parent-pin" className="block text-xs font-medium text-slate-700 mb-1">
+                  {authMode === 'login' ? 'Szülői PIN-kód' : 'PIN-kód (4–8 számjegy)'}
                 </label>
                 <input
                   id="parent-pin"
@@ -261,14 +230,14 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
                     setPin(e.target.value.replace(/\D/g, ''));
                   }}
                   placeholder="••••"
-                  className="w-full px-4 py-2.5 text-center text-xl tracking-[0.4em] font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+                  className="w-full px-4 py-2.5 text-center text-xl tracking-[0.4em] font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
 
               {authMode === 'register' && (
                 <div>
-                  <label htmlFor="confirm-pin" className="block text-sm font-medium text-slate-700 mb-1.5">
-                    PIN-kód megerősítése
+                  <label htmlFor="confirm-pin" className="block text-xs font-medium text-slate-700 mb-1">
+                    PIN-kód újra
                   </label>
                   <input
                     id="confirm-pin"
@@ -282,7 +251,7 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
                       setConfirmPin(e.target.value.replace(/\D/g, ''));
                     }}
                     placeholder="••••"
-                    className="w-full px-4 py-2.5 text-center text-xl tracking-[0.4em] font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+                    className="w-full px-4 py-2.5 text-center text-xl tracking-[0.4em] font-mono tabular-nums bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
               )}
@@ -344,34 +313,26 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
                 {loading
                   ? 'Ellenőrzés...'
                   : authMode === 'login'
-                    ? 'Belépés a szülői felületre'
-                    : 'Regisztráció és belépés'}
+                    ? 'Belépés'
+                    : 'PIN mentése és belépés'}
               </button>
             </form>
 
-            <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+            <div className="pt-3 border-t border-slate-100 text-center">
               <button
                 type="button"
                 onClick={() => setPublicView('install')}
-                className="text-blue-700 font-medium hover:underline"
+                className="text-xs font-medium text-blue-700 hover:underline"
               >
-                Telepítési útmutató és letöltés megnyitása
-              </button>
-              <button
-                type="button"
-                onClick={onOpenChildMode}
-                className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                Gyerek telefon teszt
+                Telepítés és APK letöltése →
               </button>
             </div>
           </div>
         </main>
       )}
 
-      <footer className="max-w-6xl w-full mx-auto text-center text-xs text-slate-500 py-4 px-6">
-        GyerekZár · Play Áruház nélkül telepíthető szülői felügyelet
+      <footer className="py-4 px-6 text-center text-xs text-slate-400">
+        GyerekZár · Egyszerű szülői felügyelet
       </footer>
     </div>
   );

@@ -16,16 +16,15 @@ interface StoredState {
   pinHash: string | null;
   parent: ParentProfile | null;
   apkDownloadUrl?: string | null;
+  sessionSecret?: string;
+  lastUsageDate?: string;
   devices: ChildDevice[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = process.env.DATA_DIR?.trim()
+  ? path.resolve(process.env.DATA_DIR.trim())
+  : path.resolve(process.cwd(), '.data');
 const STATE_FILE = path.join(DATA_DIR, 'gyerekzar-state.json');
-
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
 
 interface DefaultAppTemplate {
   packageName: string;
@@ -216,7 +215,7 @@ function createDefaultState(): StoredState {
         deviceName: 'Bence Telefonja',
         deviceModel: 'Samsung Galaxy A54',
         androidVersion: 'Android 14',
-        paired: true,
+        paired: false,
         lastHeartbeatAt: now,
         schedule: {
           bedtimeEnabled: true,
@@ -328,6 +327,8 @@ function loadState(): StoredState {
         pinHash: parsed.pinHash ?? null,
         parent: parsed.parent ?? null,
         apkDownloadUrl: parsed.apkDownloadUrl ?? null,
+        sessionSecret: parsed.sessionSecret,
+        lastUsageDate: parsed.lastUsageDate,
         devices: defaults.devices,
       };
       saveState(migrated);
@@ -340,6 +341,8 @@ function loadState(): StoredState {
         pinHash: parsed.pinHash ?? null,
         parent: parsed.parent ?? null,
         apkDownloadUrl: parsed.apkDownloadUrl ?? null,
+        sessionSecret: parsed.sessionSecret,
+        lastUsageDate: parsed.lastUsageDate,
         devices,
       };
       saveState(merged);
@@ -350,6 +353,8 @@ function loadState(): StoredState {
       pinHash: parsed.pinHash ?? null,
       parent: parsed.parent ?? null,
       apkDownloadUrl: parsed.apkDownloadUrl ?? null,
+      sessionSecret: parsed.sessionSecret,
+      lastUsageDate: parsed.lastUsageDate,
       devices,
     };
   } catch {
@@ -365,6 +370,18 @@ function saveState(next: StoredState): void {
 }
 
 const state: StoredState = loadState();
+
+function getSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+  if (!state.sessionSecret || state.sessionSecret.length < 32) {
+    state.sessionSecret = crypto.randomBytes(32).toString('hex');
+    saveState(state);
+  }
+  return state.sessionSecret;
+}
 
 function appendDeviceAudit(
   device: ChildDevice,
@@ -495,7 +512,7 @@ export function createSessionToken(): string {
       exp: Date.now() + 12 * 60 * 60 * 1000,
     })
   ).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
@@ -504,7 +521,7 @@ export function verifySessionToken(token: string | undefined): boolean {
   const parts = token.split('.');
   if (parts.length !== 2) return false;
   const [payload, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
   const a = Buffer.from(sig, 'utf-8');
   const b = Buffer.from(expectedSig, 'utf-8');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
@@ -519,8 +536,37 @@ export function verifySessionToken(token: string | undefined): boolean {
   }
 }
 
+function getLocalDateKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function resetCountersIfNewDay(): boolean {
+  const today = getLocalDateKey();
+  if (!state.lastUsageDate) {
+    state.lastUsageDate = today;
+    saveState(state);
+    return false;
+  }
+  if (state.lastUsageDate === today) {
+    return false;
+  }
+  state.lastUsageDate = today;
+  for (const device of state.devices) {
+    device.schedule.usedScreenTimeTodayMinutes = 0;
+    for (const app of device.apps) {
+      app.usedMinutesToday = 0;
+    }
+    appendDeviceAudit(device, 'rule_update', `Új nap (${today}) — napi képernyőidő-számlálók automatikusan nullázva.`);
+  }
+  saveState(state);
+  return true;
+}
+
 export function expireLocksIfNeeded(): boolean {
-  let changed = false;
+  let changed = resetCountersIfNewDay();
   const now = Date.now();
   for (const device of state.devices) {
     if (
@@ -562,16 +608,17 @@ export function getFamilyPolicySnapshot(): FamilyPolicySnapshot {
 
 export function findDevice(deviceId?: string, pairingCode?: string): ChildDevice | null {
   expireLocksIfNeeded();
-  if (pairingCode) {
+  if (pairingCode !== undefined) {
     const cleanCode = pairingCode.replace(/\D/g, '');
-    const byCode = state.devices.find((d) => d.pairingCode === cleanCode);
-    if (byCode) return byCode;
+    if (!cleanCode) return null;
+    return state.devices.find((d) => d.pairingCode === cleanCode) || null;
   }
-  if (deviceId) {
-    const byId = state.devices.find((d) => d.id === deviceId);
-    if (byId) return byId;
+  if (deviceId !== undefined) {
+    const cleanId = deviceId.trim();
+    if (!cleanId) return null;
+    return state.devices.find((d) => d.id === cleanId) || null;
   }
-  return state.devices[0] || null;
+  return null;
 }
 
 export function addChildDevice(input: {
@@ -982,7 +1029,17 @@ export function recordChildHeartbeat(
   }
 
   if (packageName) {
-    const app = device.apps.find((a) => a.packageName === packageName);
+    const pkgLower = packageName.trim().toLowerCase();
+    const aliases = new Set<string>([pkgLower]);
+    if (pkgLower === 'com.facebook.lite') aliases.add('com.facebook.katana');
+    if (pkgLower === 'com.facebook.mlite') aliases.add('com.facebook.orca');
+    if (pkgLower === 'com.ss.android.ugc.trill' || pkgLower === 'com.zhiliaoapp.musically.go') {
+      aliases.add('com.zhiliaoapp.musically');
+    }
+    if (pkgLower === 'com.instagram.lite') aliases.add('com.instagram.android');
+    if (pkgLower === 'com.google.android.apps.youtube.kids') aliases.add('com.google.android.youtube');
+
+    const app = device.apps.find((a) => aliases.has(a.packageName.toLowerCase()));
     if (app) {
       if (app.status === 'blocked') {
         appendDeviceAudit(

@@ -75,6 +75,8 @@ export interface AuthStatusResponse {
   usingEnvOverride: boolean;
   authenticated: boolean;
   parent: ParentProfile | null;
+  serverUrl?: string;
+  apkDownloadUrl?: string | null;
 }
 
 export interface AndroidFileEntry {

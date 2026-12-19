@@ -1,0 +1,52 @@
+GYEREKZÁR — EGYSZERŰ TELEPÍTÉSI ÉS HASZNÁLATI ÚTMUTATÓ
+======================================================
+
+Ez az útmutató röviden és érthetően leírja:
+1. Hogyan tedd ki a GyerekZár ikont a saját (szülői) telefonodra
+2. Hogyan telepítsd a GyerekZár appot a gyerek Android telefonjára
+3. Melyik 4 engedélyt kell bekapcsolni a gyerek telefonján
+4. Hogyan kapcsolódik össze a két telefon
+5. Hogyan tudod később törölni az appot a gyerek telefonjáról
+
+
+1. SZÜLŐI VEZÉRLŐ IKON KIRAKÁSA A SAJÁT TELEFONODRA
+---------------------------------------------------
+A szülő telefonjára nem kell külön programot telepíteni. Nyisd meg a szülői oldal linkjét a telefonod böngészőjében:
+
+- Android (Chrome): jobb felül 3 pötty (⋮) -> "Alkalmazás telepítése" vagy "Hozzáadás a kezdőképernyőhöz".
+- Samsung böngésző: jobb alul 3 vonal (☰) -> "Oldal hozzáadása ide" -> "Kezdőképernyő".
+- iPhone / iPad (Safari): alul középen Megosztás ikon -> "Főképernyőhöz adás".
+
+
+2. TELEPÍTÉS A GYEREK ANDROID TELEFONJÁRA
+-----------------------------------------
+1. Töltsd le a gyerekzar.apk fájlt a gyerek telefonjára.
+2. Nyisd meg a letöltött fájlt (a felső értesítési sávból vagy a Letöltések mappából).
+3. Ha a telefon kér engedélyt ("Ismeretlen alkalmazások telepítése"):
+   koppints a "Beállítások" gombra -> kapcsold be az "Engedélyezés ebből a forrásból" kapcsolót -> lépj vissza -> "Telepítés".
+
+
+3. ÖSSZEKAPCSOLÁS A SZÜLŐI FELÜLETTEL
+-------------------------------------
+1. Indítsd el a GyerekZár appot a gyerek telefonján.
+2. Állíts be egy 4–8 számjegyű helyi szülői PIN-kódot.
+3. Ellenőrizd az "Aktív szerver" címet (szükség esetén koppints a "Szervercím módosítása" gombra).
+4. Írd be a szülői felületről leolvasott 6 jegyű összekapcsoló kódot.
+5. Koppints az "Összekapcsolás" gombra.
+
+
+4. A 4 ENGEDÉLY BEKAPCSOLÁSA (GYEREK TELEFONJÁN)
+------------------------------------------------
+1) Megjelenítés más appok felett
+2) Alkalmazásfigyelő (Kisegítő lehetőségek — Android 13–15-ön ha szürke: App infó -> ⋮ -> Korlátozott beállítások engedélyezése)
+3) Eszközadminisztrátor
+4) Használati adatok hozzáférés
+Ajánlott 5.: Akkumulátor -> Korlátlan (Samsung, Xiaomi, Redmi telefonokon)
+
+
+5. HOGYAN TÖRÖLHETŐ AZ APP A GYEREK TELEFONJÁRÓL?
+-------------------------------------------------
+1. A gyerek telefonján nyisd meg a "Beállítások" menüt.
+2. Keresd meg a "Biztonság" -> "Eszközadminisztrátori alkalmazások" menüpontot (vagy írd be a keresőbe: "admin").
+3. Koppints a "GyerekZár" sorra, és kapcsold ki ("Kikapcsolás").
+4. Ezután tartsd nyomva a GyerekZár ikont (vagy Beállítások -> Alkalmazások -> GyerekZár) -> "Eltávolítás" -> "OK".

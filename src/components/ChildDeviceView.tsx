@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Lock, Shield, Smartphone, Unlock, ArrowLeft, ExternalLink, Link2 } from 'lucide-react';
+import { AlertTriangle, Lock, Shield, Smartphone, Unlock, ArrowLeft, Link2 } from 'lucide-react';
 import type { AppRule, ChildDevice, FamilyPolicySnapshot } from '../types/parental';
 import { childDeviceTickApi, childPinUnlockApi, pairChildDeviceApi } from '../lib/api';
 
@@ -114,13 +114,29 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
     flashUntilMs !== null &&
     nowMs < flashUntilMs;
 
+  const mergeSnapshot = (incoming: FamilyPolicySnapshot): FamilyPolicySnapshot => {
+    if (incoming.parent !== null || incoming.devices.length > 1) {
+      return incoming;
+    }
+    const updatedDev = incoming.devices[0];
+    if (!updatedDev) return family;
+    const exists = family.devices.some((d) => d.id === updatedDev.id);
+    return {
+      ...family,
+      serverTime: incoming.serverTime,
+      devices: exists
+        ? family.devices.map((d) => (d.id === updatedDev.id ? updatedDev : d))
+        : [...family.devices, updatedDev],
+    };
+  };
+
   const handlePairByCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setPairingMsg(null);
     setBusy(true);
     try {
-      const res = await pairChildDeviceApi(pairingInput, 'Böngésző Kliens');
-      onFamilyChange(res.snapshot);
+      const res = await pairChildDeviceApi(pairingInput, 'Böngésző Előnézet');
+      onFamilyChange(mergeSnapshot(res.snapshot));
       onSelectDevice(res.device.id);
       setPairingMsg(`Sikeresen csatlakoztatva: ${res.device.deviceName}`);
       setPairingInput('');
@@ -136,7 +152,7 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
     setBusy(true);
     try {
       const result = await childDeviceTickApi(device.id, simulateMinutes, app.packageName);
-      onFamilyChange(result.snapshot);
+      onFamilyChange(mergeSnapshot(result.snapshot));
       if (!result.allowed) {
         setActiveApp(null);
         setBlockBanner(result.blockReason || 'Az alkalmazás jelenleg blokkolva van.');
@@ -157,7 +173,7 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
     setBusy(true);
     try {
       const res = await childPinUnlockApi(device.id, unlockPin);
-      onFamilyChange(res.snapshot);
+      onFamilyChange(mergeSnapshot(res.snapshot));
       setUnlockPin('');
       setBlockBanner(null);
     } catch (err) {
@@ -167,32 +183,28 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
     }
   };
 
-  const standaloneUrl = `${window.location.origin}/?mode=child&deviceId=${encodeURIComponent(
-    device.id
-  )}`;
-
   return (
     <div className={standalone ? 'min-h-screen bg-slate-100 py-8 px-4' : 'space-y-6'}>
       {!standalone && (
-        <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <section className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Gyerek telefon kipróbálása ({device.deviceName})
+            <h2 className="text-base font-semibold text-slate-900">
+              Gyerek telefon előnézet ({device.childName})
             </h2>
             <p className="text-sm text-slate-600 mt-0.5">
-              Itt azonnal kipróbálhatja, hogyan működik a távoli zárolás, az alkalmazások tiltása és
-              a képernyőidő-limit a gyerek telefonján.
+              Itt kipróbálhatja, hogyan jelenik meg a tiltás és a lezárás a gyerek telefonján.
             </p>
           </div>
-          <a
-            href={standaloneUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <ExternalLink className="w-4 h-4" />
-            Megnyitás külön ablakban
-          </a>
+          {onReturnToParent && (
+            <button
+              type="button"
+              onClick={onReturnToParent}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Vissza
+            </button>
+          )}
         </section>
       )}
 

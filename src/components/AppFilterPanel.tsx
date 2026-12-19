@@ -224,6 +224,7 @@ export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-600">Napi limit:</span>
                     <input
+                      key={`${app.id}-mobile-${app.dailyLimitMinutes}`}
                       type="number"
                       min={5}
                       max={480}
@@ -319,6 +320,7 @@ export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
                       {app.status === 'limited' ? (
                         <div className="inline-flex items-center gap-1.5">
                           <input
+                            key={`${app.id}-desktop-${app.dailyLimitMinutes}`}
                             type="number"
                             min={5}
                             max={480}

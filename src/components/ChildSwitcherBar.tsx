@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, Plus, Smartphone, Trash2, Unlock, X } from 'lucide-react';
+import { Lock, Plus, Smartphone, Trash2, X } from 'lucide-react';
 import type { ChildDevice, FamilyPolicySnapshot } from '../types/parental';
 import { addChildDeviceApi, deleteChildDeviceApi } from '../lib/api';
 
@@ -107,20 +107,28 @@ export const ChildSwitcherBar: React.FC<ChildSwitcherBarProps> = ({
                   </div>
 
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2 text-sm font-semibold text-slate-900">
-                      <span className="truncate">{dev.deviceName}</span>
-                      <span className="text-xs font-normal text-slate-500">· {dev.childName}</span>
+                    <div className="text-sm font-semibold text-slate-900 truncate">
+                      {dev.childName}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 font-mono tabular-nums">
-                      <span>
-                        {dev.schedule.usedScreenTimeTodayMinutes}/
-                        {dev.schedule.dailyScreenTimeLimitMinutes}p
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                      <span className="font-mono tabular-nums">
+                        {dev.schedule.usedScreenTimeTodayMinutes}/{dev.schedule.dailyScreenTimeLimitMinutes}p
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>Kód: {dev.pairingCode}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className={dev.remoteLock.isLocked ? 'text-red-600 font-sans font-medium' : 'text-emerald-700 font-sans font-medium'}>
-                        {dev.remoteLock.isLocked ? 'Zárolva' : 'Aktív'}
+                      <span
+                        className={
+                          dev.remoteLock.isLocked
+                            ? 'text-red-700 font-medium'
+                            : dev.paired
+                              ? 'text-emerald-700 font-medium'
+                              : 'text-slate-500'
+                        }
+                      >
+                        {dev.remoteLock.isLocked
+                          ? 'Zárolva'
+                          : dev.paired
+                            ? 'Összekapcsolva'
+                            : 'Nincs párosítva'}
                       </span>
                     </div>
                   </div>

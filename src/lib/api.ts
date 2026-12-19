@@ -64,8 +64,18 @@ export function changePinApi(
   );
 }
 
-export function fetchFamilyState(): Promise<FamilyPolicySnapshot> {
-  return requestJson<FamilyPolicySnapshot>('/api/device/state', { method: 'GET' });
+export function fetchFamilyState(token: string): Promise<FamilyPolicySnapshot> {
+  return requestJson<FamilyPolicySnapshot>('/api/device/state', { method: 'GET' }, token);
+}
+
+export function fetchSingleDeviceApi(params: {
+  pairingCode?: string;
+  deviceId?: string;
+}): Promise<ChildDevice> {
+  const qs = new URLSearchParams();
+  if (params.pairingCode) qs.set('pairingCode', params.pairingCode);
+  if (params.deviceId) qs.set('deviceId', params.deviceId);
+  return requestJson<ChildDevice>(`/api/device/single?${qs.toString()}`, { method: 'GET' });
 }
 
 export function addChildDeviceApi(
@@ -275,9 +285,20 @@ export function fetchAndroidFilesApi(): Promise<{
 }
 
 export function connectPolicySocket(
+  auth: { token?: string | null; pairingCode?: string | null },
   onSnapshot: (snapshot: FamilyPolicySnapshot) => void,
   onStatusChange?: (connected: boolean) => void
 ): () => void {
+  const params = new URLSearchParams();
+  if (auth.token) {
+    params.set('token', auth.token);
+  } else if (auth.pairingCode) {
+    params.set('pairingCode', auth.pairingCode);
+  } else {
+    onStatusChange?.(false);
+    return () => {};
+  }
+
   let active = true;
   let ws: WebSocket | null = null;
   let retryTimer: number | null = null;
@@ -285,7 +306,7 @@ export function connectPolicySocket(
   const connect = () => {
     if (!active) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    ws = new WebSocket(`${proto}//${window.location.host}/ws?${params.toString()}`);
 
     ws.onopen = () => {
       onStatusChange?.(true);
@@ -308,7 +329,7 @@ export function connectPolicySocket(
     ws.onclose = () => {
       onStatusChange?.(false);
       if (active) {
-        retryTimer = window.setTimeout(connect, 2500);
+        retryTimer = window.setTimeout(connect, 3000);
       }
     };
 

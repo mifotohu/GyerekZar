@@ -1,39 +1,44 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  BatteryCharging,
   Check,
   Copy,
   Download,
-  ExternalLink,
   FileText,
-  KeyRound,
-  Link2,
-  ShieldCheck,
-  Smartphone,
+  Settings2,
+  Trash2,
 } from 'lucide-react';
 import type { ChildDevice } from '../types/parental';
-import { fetchApkConfigApi } from '../lib/api';
+import { fetchApkConfigApi, updateApkConfigApi } from '../lib/api';
 import { generateInstallGuideText } from '../lib/installGuideText';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface AndroidApkExportPanelProps {
-  device: ChildDevice;
+  token?: string | null;
+  device?: ChildDevice | null;
+  serverUrl?: string;
+  initialApkUrl?: string | null;
   isPublicPreview?: boolean;
   onOpenAuth?: () => void;
-  onOpenChildMode?: () => void;
 }
 
 export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
-  device,
+  token = null,
+  device = null,
+  serverUrl: serverUrlProp,
+  initialApkUrl = null,
   isPublicPreview = false,
   onOpenAuth,
-  onOpenChildMode,
 }) => {
-  const [apkDownloadUrl, setApkDownloadUrl] = useState<string | null>(null);
-  const [copiedUrl, setCopiedUrl] = useState<'parent' | 'child' | 'apk' | 'guide' | null>(null);
+  const [apkDownloadUrl, setApkDownloadUrl] = useState<string | null>(initialApkUrl);
+  const [showApkUrlEditor, setShowApkUrlEditor] = useState(false);
+  const [apkUrlDraft, setApkUrlDraft] = useState(initialApkUrl || '');
+  const [savingApkUrl, setSavingApkUrl] = useState(false);
+  const [apkUrlMsg, setApkUrlMsg] = useState<string | null>(null);
+  const [apkUrlErr, setApkUrlErr] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'server' | 'code' | 'apk' | 'guide' | null>(null);
 
-  const parentUrl = window.location.origin;
-  const childUrl = `${window.location.origin}/?mode=child`;
+  const serverUrl = (serverUrlProp || window.location.origin).replace(/\/+$/, '');
+  const isPrivateDevHost = serverUrl.includes('ais-dev-');
 
   useEffect(() => {
     let mounted = true;
@@ -41,9 +46,10 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
       .then((res) => {
         if (!mounted) return;
         setApkDownloadUrl(res.apkDownloadUrl);
+        setApkUrlDraft(res.apkDownloadUrl || '');
       })
       .catch(() => {
-        // Ignore silent fetch error on initial render
+        // Silent fallback to initial prop
       });
     return () => {
       mounted = false;
@@ -53,14 +59,14 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
   const plainTextGuide = useMemo(
     () =>
       generateInstallGuideText({
-        serverUrl: parentUrl,
+        serverUrl,
         apkDownloadUrl,
       }),
-    [parentUrl, apkDownloadUrl]
+    [serverUrl, apkDownloadUrl]
   );
 
   const copyText = async (
-    key: 'parent' | 'child' | 'apk' | 'guide',
+    key: 'server' | 'code' | 'apk' | 'guide',
     text: string
   ) => {
     try {
@@ -75,449 +81,364 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
       document.execCommand('copy');
       document.body.removeChild(textarea);
     }
-    setCopiedUrl(key);
-    window.setTimeout(() => setCopiedUrl(null), 2000);
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey(null), 2000);
+  };
+
+  const handleSaveApkUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setSavingApkUrl(true);
+    setApkUrlMsg(null);
+    setApkUrlErr(null);
+    try {
+      const res = await updateApkConfigApi(token, apkUrlDraft.trim());
+      setApkDownloadUrl(res.apkDownloadUrl);
+      setApkUrlDraft(res.apkDownloadUrl || '');
+      setApkUrlMsg('A letöltési link elmentve.');
+      setShowApkUrlEditor(false);
+    } catch (err) {
+      setApkUrlErr(err instanceof Error ? err.message : 'Nem sikerült a link mentése.');
+    } finally {
+      setSavingApkUrl(false);
+    }
   };
 
   return (
-    <div className="space-y-8">
-      {/* HERO SECTION: Full-width intro text on top, buttons cleanly underneath */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-8 shadow-xs space-y-6">
-        <div className="space-y-3 max-w-3xl">
-          <div className="text-xs font-semibold uppercase tracking-wider text-blue-700">
-            GyerekZár Beüzemelési Útmutató
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            Telepítés a telefonokra (Play Áruház nélkül)
+    <div className="space-y-6 max-w-4xl">
+      {/* Primary Action Card: APK Download + Guide */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
+        <div className="space-y-2 max-w-2xl">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Telepítés a telefonokra
           </h1>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-            {apkDownloadUrl
-              ? 'Töltsd le a GyerekZár alkalmazást közvetlenül a gyerek Android telefonjára, tedd ki a szülői vezérlőt ikonként a saját telefonodra, majd kapcsold össze őket a 6 jegyű kóddal.'
-              : 'Tedd ki a szülői vezérlőt ikonként a saját telefonod kezdőképernyőjére, a gyerek telefonján pedig a Play Áruház nélküli telepítővel vagy a böngészős tesztnézettel tudod elindítani a felügyeletet.'}
+            Kövesse az alábbi egyszerű lépéseket. A szülői telefonra elég kirakni a kezdőképernyőre
+            a weboldal ikonját, a gyerek Android telefonjára pedig telepíteni a GyerekZár appot.
           </p>
         </div>
 
-        {/* Action Buttons cleanly placed BELOW the text */}
-        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 pt-1">
+        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
           {apkDownloadUrl ? (
             <a
               href={apkDownloadUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl transition-colors text-center"
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
             >
               <Download className="w-4 h-4 shrink-0" />
               GyerekZár alkalmazás letöltése (.apk)
             </a>
-          ) : onOpenChildMode ? (
-            <button
-              type="button"
-              onClick={onOpenChildMode}
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl transition-colors"
-            >
-              <Smartphone className="w-4 h-4 shrink-0" />
-              Gyerek telefon azonnali kipróbálása
-            </button>
           ) : (
-            <a
-              href={childUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-xl transition-colors"
-            >
-              <ExternalLink className="w-4 h-4 shrink-0" />
-              Gyerek telefon teszt megnyitása
-            </a>
+            <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-700">
+              Az APK letöltési linkje még nincs megadva.
+              {token && (
+                <button
+                  type="button"
+                  onClick={() => setShowApkUrlEditor(true)}
+                  className="ml-2 text-blue-700 font-semibold hover:underline"
+                >
+                  Link megadása
+                </button>
+              )}
+            </div>
           )}
 
           <a
             href="/api/telepitesi-utmutato"
             download="GyerekZar-Telepitesi-Utmutato.txt"
-            className="inline-flex items-center justify-center gap-2 px-4 py-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-900 text-sm font-semibold rounded-xl transition-colors"
+            className="inline-flex items-center justify-center gap-2 px-4 py-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
           >
-            <FileText className="w-4 h-4 text-slate-600 shrink-0" />
-            Útmutató letöltése (.txt)
+            <FileText className="w-4 h-4 text-slate-500 shrink-0" />
+            Útmutató mentése (.txt)
           </a>
 
           {isPublicPreview && onOpenAuth && (
             <button
               type="button"
               onClick={onOpenAuth}
-              className="inline-flex items-center justify-center px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-900 text-sm font-semibold rounded-xl transition-colors"
+              className="inline-flex items-center justify-center px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-900 text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
             >
-              Szülői regisztráció / Belépés
+              Szülői belépés
             </button>
           )}
         </div>
 
-        {/* Shareable Links Grid */}
-        <div className="pt-4 border-t border-slate-200 space-y-3">
-          {apkDownloadUrl && (
-            <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-blue-900">
-                  Közvetlen telefonos letöltési link (nyisd meg a gyerek telefonján)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => copyText('apk', apkDownloadUrl)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 shrink-0"
-                >
-                  {copiedUrl === 'apk' ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  {copiedUrl === 'apk' ? 'Másolva' : 'Link másolása'}
-                </button>
-              </div>
-              <div className="text-xs font-mono text-slate-800 break-all bg-white border border-blue-200 rounded-lg px-3 py-2">
-                {apkDownloadUrl}
-              </div>
-            </div>
-          )}
+        {/* Parent-only optional APK URL setting */}
+        {token && (
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => setShowApkUrlEditor((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800"
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              {showApkUrlEditor ? 'Link beállítás bezárása' : 'APK letöltési link módosítása'}
+            </button>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700">
-                  Szülői felület linkje (saját telefonodra)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => copyText('parent', parentUrl)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800 shrink-0"
-                >
-                  {copiedUrl === 'parent' ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  {copiedUrl === 'parent' ? 'Másolva' : 'Link másolása'}
-                </button>
-              </div>
-              <div className="text-xs font-mono text-slate-700 break-all bg-white border border-slate-200 rounded-lg px-3 py-2">
-                {parentUrl}
-              </div>
-            </div>
+            {apkUrlMsg && !showApkUrlEditor && (
+              <div className="mt-2 text-xs text-emerald-700 font-medium">{apkUrlMsg}</div>
+            )}
 
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700">
-                  Gyerek telefon teszt link (böngészőből)
-                </span>
+            {showApkUrlEditor && (
+              <form
+                onSubmit={handleSaveApkUrl}
+                className="mt-3 pt-3 border-t border-slate-100 flex flex-col sm:flex-row gap-2"
+              >
+                <input
+                  type="url"
+                  value={apkUrlDraft}
+                  onChange={(e) => setApkUrlDraft(e.target.value)}
+                  placeholder="https://.../gyerekzar.apk"
+                  className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
                 <button
-                  type="button"
-                  onClick={() => copyText('child', childUrl)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800 shrink-0"
+                  type="submit"
+                  disabled={savingApkUrl}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg whitespace-nowrap"
                 >
-                  {copiedUrl === 'child' ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  {copiedUrl === 'child' ? 'Másolva' : 'Link másolása'}
+                  {savingApkUrl ? 'Mentés...' : 'Mentés'}
                 </button>
+              </form>
+            )}
+            {apkUrlErr && (
+              <div role="alert" className="mt-2 text-xs text-red-700">
+                {apkUrlErr}
               </div>
-              <div className="text-xs font-mono text-slate-700 break-all bg-white border border-slate-200 rounded-lg px-3 py-2">
-                {childUrl}
-              </div>
-            </div>
+            )}
           </div>
-        </div>
+        )}
       </section>
 
-      {/* SECTION 1 (BLUE): Parent Home-Screen Icon Placement */}
-      <section className="bg-blue-50/70 border border-blue-200 rounded-2xl p-5 sm:p-8 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 border-b border-blue-200/80 pb-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="text-xs font-bold uppercase tracking-wider text-blue-700">
-              1. témakör · Szülői telefon beállítása
-            </div>
-            <h2 className="text-xl font-bold text-slate-900">
-              Szülői vezérlőoldal kirakása külön ikonként a saját mobilodra
+      {/* Step 1: Parent Phone */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-lg font-semibold text-slate-900">
+              1. Szülői telefon beállítása
             </h2>
-            <p className="text-sm text-slate-700 leading-relaxed">
-              A szülői telefonra nem kell APK-t telepíteni. Ha kirakod az oldalt a kezdőképernyődre,
-              egy kék GyerekZár ikont kapsz, ami teljes képernyőn, böngésző címsor nélkül nyílik meg
-              — pontosan úgy, mint egy Play Áruházas alkalmazás.
+            <p className="text-sm text-slate-600">
+              A saját telefonjára nem kell semmit letölteni — tegye ki ezt az oldalt ikonként a
+              kezdőképernyőre.
             </p>
           </div>
-          <div className="shrink-0">
-            <PWAInstallButton />
-          </div>
+          <PWAInstallButton />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs sm:text-sm text-slate-700 leading-relaxed">
-          <div className="p-4 sm:p-5 bg-white border border-blue-100 rounded-xl space-y-2.5 shadow-2xs">
-            <div className="font-semibold text-sm text-blue-900">
-              Android (Google Chrome)
-            </div>
-            <ol className="list-decimal list-inside space-y-1.5 text-xs">
-              <li>Nyisd meg a fenti szülői linket a telefonod Chrome böngészőjében.</li>
-              <li>
-                Koppints a jobb felső sarokban a{' '}
-                <span className="font-semibold text-slate-900">három pöttyre (⋮)</span>.
-              </li>
-              <li>
-                Válaszd az{' '}
-                <span className="font-semibold text-slate-900">Alkalmazás telepítése</span> vagy a{' '}
-                <span className="font-semibold text-slate-900">
-                  Hozzáadás a kezdőképernyőhöz
-                </span>{' '}
-                menüpontot.
-              </li>
-              <li>
-                Nyomd meg a{' '}
-                <span className="font-semibold text-slate-900">Telepítés / Hozzáadás</span> gombot.
-                Ha nem látod az első oldalon, lapozz jobbra!
-              </li>
-            </ol>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-3 border-t border-slate-100 text-sm text-slate-600 leading-relaxed">
+          <div>
+            <div className="font-semibold text-slate-900 mb-1">Android (Chrome)</div>
+            Jobb felül 3 pötty (⋮) → <span className="text-slate-900 font-medium">Alkalmazás telepítése</span>{' '}
+            vagy <span className="text-slate-900 font-medium">Hozzáadás a kezdőképernyőhöz</span>.
           </div>
-
-          <div className="p-4 sm:p-5 bg-white border border-blue-100 rounded-xl space-y-2.5 shadow-2xs">
-            <div className="font-semibold text-sm text-blue-900">
-              Samsung telefon (Samsung böngésző)
-            </div>
-            <ol className="list-decimal list-inside space-y-1.5 text-xs">
-              <li>Nyisd meg a szülői linket a Samsung Internet böngészőben.</li>
-              <li>
-                Koppints alul a jobb sarokban a{' '}
-                <span className="font-semibold text-slate-900">három vonalra (☰)</span>.
-              </li>
-              <li>
-                Válaszd az{' '}
-                <span className="font-semibold text-slate-900">Oldal hozzáadása ide</span>{' '}
-                lehetőséget, majd a{' '}
-                <span className="font-semibold text-slate-900">Kezdőképernyő</span> opciót.
-              </li>
-              <li>
-                Hagyd a nevét GyerekZár-nak, és koppints a{' '}
-                <span className="font-semibold text-slate-900">Hozzáadás</span> gombra.
-              </li>
-            </ol>
+          <div>
+            <div className="font-semibold text-slate-900 mb-1">Samsung telefon</div>
+            Jobb alul 3 vonal (☰) → <span className="text-slate-900 font-medium">Oldal hozzáadása ide</span>{' '}
+            → <span className="text-slate-900 font-medium">Kezdőképernyő</span>.
           </div>
-
-          <div className="p-4 sm:p-5 bg-white border border-blue-100 rounded-xl space-y-2.5 shadow-2xs">
-            <div className="font-semibold text-sm text-blue-900">
-              iPhone / iPad (Safari böngésző)
-            </div>
-            <ol className="list-decimal list-inside space-y-1.5 text-xs">
-              <li>
-                iPhone-on a <span className="font-semibold text-slate-900">Safari</span>{' '}
-                böngészőben nyisd meg a szülői linket (ne Chrome-ban!).
-              </li>
-              <li>
-                Koppints alul középen a{' '}
-                <span className="font-semibold text-slate-900">Megosztás</span> ikonra (négyzet
-                felfelé mutató nyíllal).
-              </li>
-              <li>
-                Görgess lejjebb a menüben, és válaszd a{' '}
-                <span className="font-semibold text-slate-900">Főképernyőhöz adás</span>{' '}
-                opciót.
-              </li>
-              <li>
-                Jobb felül koppints a{' '}
-                <span className="font-semibold text-slate-900">Hozzáadás</span> gombra.
-              </li>
-            </ol>
+          <div>
+            <div className="font-semibold text-slate-900 mb-1">iPhone / iPad (Safari)</div>
+            Alul középen <span className="text-slate-900 font-medium">Megosztás</span> →{' '}
+            <span className="text-slate-900 font-medium">Főképernyőhöz adás</span>.
           </div>
-        </div>
-
-        <div className="px-4 py-3 bg-white border border-blue-200 rounded-xl text-xs text-slate-700 leading-relaxed">
-          <span className="font-semibold text-blue-900">Tipp több szülő esetén:</span> Mindkét
-          szülő (anya és apa) kirakhatja ezt az ikont a saját telefonjára. Ugyanazzal a szülői
-          PIN-kóddal mindketten ugyanazokat a gyerek profilokat látják és vezérelhetik.
         </div>
       </section>
 
-      {/* SECTION 2 (EMERALD): Child Phone APK Installation & Pairing */}
-      <section className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-5 sm:p-8 space-y-5">
-        <div className="space-y-1.5 border-b border-emerald-200/80 pb-4">
-          <div className="text-xs font-bold uppercase tracking-wider text-emerald-800">
-            2. témakör · Gyerek telefon telepítése
-          </div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Alkalmazás telepítése a gyerek Android mobiljára és összekapcsolás
+      {/* Step 2: Child Phone Pairing */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold text-slate-900">
+            2. Gyerek telefon telepítése és összekapcsolása
           </h2>
-          <p className="text-sm text-slate-700">
-            A gyerek telefonján nincs szükség Google Play Áruházra — közvetlenül az APK fájllal
-            telepíthető, majd a 6 jegyű kóddal kapcsolódik a szülői felülethez.
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Töltse le és telepítse a <span className="font-medium text-slate-900">gyerekzar.apk</span>{' '}
+            fájlt a gyerek Android telefonjára. Ha a telefon biztonsági üzenetet mutat, engedélyezze
+            a telepítést ebből a forrásból.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-5 bg-white border border-emerald-200 rounded-xl space-y-2.5 shadow-2xs">
-            <div className="text-xs font-bold text-emerald-700">
-              1. lépés · Letöltés és telepítés
+        {isPrivateDevHost && (
+          <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900 leading-relaxed">
+            <span className="font-semibold">Fontos:</span> Jelenleg a privát előnézeti címet látja.
+            Erről a gyerek telefonja nem tud csatlakozni — a valódi összekapcsoláshoz a publikus
+            megosztott linket használja!
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">
+                Kapcsolódási cím (a gyerek appban: Szervercím módosítása)
+              </span>
+              <button
+                type="button"
+                onClick={() => copyText('server', serverUrl)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 shrink-0"
+              >
+                {copiedKey === 'server' ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {copiedKey === 'server' ? 'Másolva' : 'Másolás'}
+              </button>
             </div>
-            <h3 className="text-base font-semibold text-slate-900">
-              Nyisd meg a letöltött telepítőt
-            </h3>
-            <p className="text-sm text-slate-700 leading-relaxed">
-              Nyisd meg a kész <span className="font-mono">.apk</span> letöltési linket a gyerek
-              telefonján (vagy koppints a letöltött fájlra a{' '}
-              <span className="font-medium">Fájlkezelő / Letöltések</span> mappában). Ha a telefon
-              biztonsági figyelmeztetést mutat, koppints a{' '}
-              <span className="font-medium">Beállítások</span> gombra, kapcsold be az{' '}
-              <span className="font-medium">Engedélyezés ebből a forrásból</span> opciót, majd
-              válaszd a <span className="font-medium">Telepítés</span> gombot.
-            </p>
+            <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 break-all">
+              {serverUrl}
+            </div>
           </div>
 
-          <div className="p-5 bg-white border border-emerald-200 rounded-xl space-y-2.5 shadow-2xs">
-            <div className="text-xs font-bold text-emerald-700">
-              2. lépés · Csatlakoztatás kóddal
+          {device ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-500">
+                  6 jegyű kód ({device.childName})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyText('code', device.pairingCode)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 shrink-0"
+                >
+                  {copiedKey === 'code' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'code' ? 'Másolva' : 'Másolás'}
+                </button>
+              </div>
+              <div className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xl font-mono tabular-nums font-bold tracking-[0.2em] text-slate-900">
+                {device.pairingCode}
+              </div>
             </div>
-            <h3 className="text-base font-semibold text-slate-900">
-              Írd be a telefonon a 6 jegyű kódot
-            </h3>
-            <p className="text-sm text-slate-700 leading-relaxed">
-              Indítsd el a <span className="font-medium">GyerekZár</span> alkalmazást a gyerek
-              telefonján. Először adj meg egy szülői PIN-kódot a telefonon, majd írd be a szülői
-              felületről leolvasott 6 jegyű kódot, és koppints a{' '}
-              <span className="font-medium">Készülék összekapcsolása</span> gombra. Több gyerek
-              esetén minden telefonon a saját 6 jegyű kódját add meg.
-            </p>
-          </div>
-        </div>
-
-        <div className="p-5 bg-white border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="space-y-1">
-            <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-emerald-700 shrink-0" />
-              Jelenleg kiválasztott telefon összekapcsoló kódja
+          ) : (
+            <div className="flex items-center text-sm text-slate-500">
+              A 6 jegyű összekapcsoló kód belépés után látszik a szülői felületen.
             </div>
-            <p className="text-xs text-slate-600">
-              Regisztráció és belépés után minden gyerek telefonjához saját kódot adhatsz hozzá.
-            </p>
-          </div>
-          <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl shrink-0 self-start sm:self-auto">
-            <div className="flex items-center gap-1.5 text-xs text-emerald-800">
-              <Link2 className="w-3.5 h-3.5" />
-              <span>{device.childName} kódja</span>
-            </div>
-            <div className="text-2xl font-mono tabular-nums font-bold tracking-widest text-emerald-900 mt-0.5">
-              {device.pairingCode}
-            </div>
-          </div>
+          )}
         </div>
       </section>
 
-      {/* SECTION 3 (AMBER): 4 Required Android Permissions */}
-      <section className="bg-amber-50/60 border border-amber-200 rounded-2xl p-5 sm:p-8 space-y-5">
-        <div className="flex items-start gap-3 border-b border-amber-200/80 pb-4">
-          <ShieldCheck className="w-6 h-6 text-amber-700 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <div className="text-xs font-bold uppercase tracking-wider text-amber-800">
-              3. témakör · Védelem és jogosultságok
-            </div>
-            <h2 className="text-xl font-bold text-slate-900">
-              A 4 kötelező engedély bekapcsolása közvetlenül a GyerekZár appból
-            </h2>
-            <p className="text-sm text-slate-700">
-              Nem kell a telefon menüjében keresgélni: a gyerek telefonján megnyitott GyerekZár
-              alkalmazás zöld pipával (✓) és piros X-szel (✗) mutatja az engedélyeket — elég csak
-              sorban rákoppintani a gombokra.
-            </p>
-          </div>
+      {/* Step 3: 4 Permissions */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold text-slate-900">
+            3. A 4 engedély bekapcsolása a gyerek telefonján
+          </h2>
+          <p className="text-sm text-slate-600">
+            A gyerek telefonján megnyitott app sorban mutatja, melyik hiányzik még (piros X). Csak
+            koppintson rájuk egymás után, amíg mind zöld pipa nem lesz.
+          </p>
         </div>
 
-        <div className="space-y-3">
-          <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
-            <div className="text-sm font-semibold text-slate-900">
-              1. Megjelenítés más appok felett
-            </div>
-            <p className="text-sm text-slate-600">
-              <span className="font-medium text-slate-800">Mire való?</span> Modern Android
-              telefonokon (Android 10–15) ez teszi lehetővé, hogy a tiltó képernyő azonnal felugorjon
-              a Facebook, Instagram vagy TikTok elé.
+        <ol className="divide-y divide-slate-100 text-sm">
+          <li className="py-3">
+            <span className="font-semibold text-slate-900">1. Megjelenítés más appok felett</span>
+            <p className="text-slate-600 mt-0.5">
+              Ettől ugrik fel a tiltó képernyő a letiltott alkalmazások elé.
             </p>
-          </div>
-
-          <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
-            <div className="text-sm font-semibold text-slate-900">
+          </li>
+          <li className="py-3">
+            <span className="font-semibold text-slate-900">
               2. Alkalmazásfigyelő (Kisegítő lehetőségek)
-            </div>
-            <p className="text-sm text-slate-600">
-              <span className="font-medium text-slate-800">Mire való?</span> Azonnal észleli a tiltott
-              alkalmazások megnyitását és visszalépteti a telefont. Ha a kapcsoló szürke (Android 13+),
-              koppints a GyerekZár appban lévő <span className="font-medium">App infó</span> gombra,
-              majd jobb felül a <span className="font-medium">⋮ → Korlátozott beállítások engedélyezése</span>{' '}
-              opcióra.
+            </span>
+            <p className="text-slate-600 mt-0.5">
+              Ez észleli a tiltott appok indítását. Ha a kapcsoló szürke (Android 13–15), koppintson
+              az appban az <span className="font-medium text-slate-900">App infó</span> gombra →
+              jobb felül 3 pötty (⋮) →{' '}
+              <span className="font-medium text-slate-900">Korlátozott beállítások engedélyezése</span>.
             </p>
-          </div>
-
-          <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
-            <div className="text-sm font-semibold text-slate-900">
-              3. Eszközadminisztrátor
-            </div>
-            <p className="text-sm text-slate-600">
-              <span className="font-medium text-slate-800">Mire való?</span> Ettől tudod távolról
-              azonnal lezárni a telefont, és védi az appot az engedély nélküli törléstől.
+          </li>
+          <li className="py-3">
+            <span className="font-semibold text-slate-900">3. Eszközadminisztrátor</span>
+            <p className="text-slate-600 mt-0.5">
+              Ettől lehet távolról azonnal zárolni a telefont, és ez védi az appot az engedély
+              nélküli törléstől.
             </p>
-          </div>
-
-          <div className="p-5 bg-white border border-amber-200 rounded-xl space-y-1.5">
-            <div className="text-sm font-semibold text-slate-900">
-              4. Használati adatok hozzáférés
-            </div>
-            <p className="text-sm text-slate-600">
-              <span className="font-medium text-slate-800">Mire való?</span> Ebből számolja ki a
-              telefon a napi képernyőidőt, és másodlagos háttérfigyelőként is ellenőrzi a futó
-              appokat.
+          </li>
+          <li className="py-3">
+            <span className="font-semibold text-slate-900">4. Használati adatok hozzáférés</span>
+            <p className="text-slate-600 mt-0.5">
+              Ebből számolja a napi képernyőidőt — internet nélkül is helyben működik.
             </p>
-          </div>
+          </li>
+          <li className="pt-3">
+            <span className="font-semibold text-slate-900">
+              Ajánlott: Akkumulátor → Korlátlan
+            </span>
+            <p className="text-slate-600 mt-0.5">
+              Samsung, Xiaomi és Redmi telefonokon így nem állítja le a rendszer a háttérben.
+            </p>
+          </li>
+        </ol>
+      </section>
 
-          <div className="p-5 bg-white border border-amber-300 rounded-xl space-y-1.5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
-              <BatteryCharging className="w-4 h-4 text-amber-700 shrink-0" />
-              Fontos tipp: Akkumulátor: Korlátlan (Samsung, Xiaomi, Redmi telefonokon)
-            </div>
-            <p className="text-sm text-slate-700">
-              A GyerekZár app 5. gombjára koppintva kapcsold át{' '}
-              <span className="font-medium">Korlátlan</span> módba, hogy a telefon ne állítsa le a
-              háttérben.
+      {/* Step 4: How to Uninstall */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <Trash2 className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h2 className="text-lg font-semibold text-slate-900">
+              Hogyan tudja a szülő törölni az appot a gyerek telefonjáról?
+            </h2>
+            <p className="text-sm text-slate-600">
+              Mivel az app védve van a véletlen törlés ellen, először ki kell kapcsolni az
+              eszközadminisztrátori jogot:
             </p>
           </div>
         </div>
+
+        <ol className="list-decimal list-inside space-y-2 text-sm text-slate-700 leading-relaxed pl-1">
+          <li>
+            Nyissa meg a gyerek telefonján a <span className="font-medium text-slate-900">Beállítások</span> menüt.
+          </li>
+          <li>
+            Lépjen a <span className="font-medium text-slate-900">Biztonság</span> →{' '}
+            <span className="font-medium text-slate-900">Eszközadminisztrátori alkalmazások</span>{' '}
+            menüpontba (a legkönnyebb a Beállítások keresőjébe beírni, hogy{' '}
+            <span className="font-mono text-xs text-slate-900">admin</span>).
+          </li>
+          <li>
+            Koppintson a <span className="font-medium text-slate-900">GyerekZár</span> sorra, és
+            nyomja meg a <span className="font-medium text-slate-900">Kikapcsolás</span> gombot.
+          </li>
+          <li>
+            Ezután a megszokott módon törölhető: tartsa nyomva a GyerekZár ikont →{' '}
+            <span className="font-medium text-slate-900">Eltávolítás</span> →{' '}
+            <span className="font-medium text-slate-900">OK</span>.
+          </li>
+        </ol>
       </section>
 
-      {/* SECTION 4 (SLATE): Shareable Plain-Text (.txt) Guide */}
-      <section className="bg-slate-100/80 border border-slate-300 rounded-2xl p-5 sm:p-8 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-300/80 pb-4">
-          <div className="space-y-1">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              4. témakör · Megosztás és mentés
-            </div>
-            <h2 className="text-xl font-bold text-slate-900">
-              Sima szöveges (.txt) telepítési és használati útmutató
+      {/* Plain Text Guide */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Nyomtatható / megosztható útmutató
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600">
-              Tiszta szöveges verzió (HTML kód nélkül): egy kattintással bemásolhatod Google
-              Docs-ba, Messengerbe, Viberbe vagy WhatsAppba, vagy letöltheted .txt fájlként.
+            <p className="text-xs text-slate-500">
+              Egy kattintással kimásolhatja vagy elmentheti sima szövegként (.txt).
             </p>
           </div>
-
-          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => copyText('guide', plainTextGuide)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold rounded-xl transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
             >
-              {copiedUrl === 'guide' ? (
+              {copiedKey === 'guide' ? (
                 <Check className="w-3.5 h-3.5" />
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
-              {copiedUrl === 'guide' ? 'Útmutató kimásolva!' : 'Teljes szöveg másolása'}
+              {copiedKey === 'guide' ? 'Kimásolva' : 'Szöveg másolása'}
             </button>
-
             <a
               href="/api/telepitesi-utmutato"
               download="GyerekZar-Telepitesi-Utmutato.txt"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               Letöltés (.txt)
@@ -527,11 +448,11 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
 
         <textarea
           readOnly
-          aria-label="Telepítési és felhasználási útmutató szövege"
+          aria-label="Telepítési útmutató szövege"
           value={plainTextGuide}
           onClick={(e) => e.currentTarget.select()}
-          rows={15}
-          className="w-full p-4 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y"
+          rows={12}
+          className="w-full p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-700 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y"
         />
       </section>
     </div>

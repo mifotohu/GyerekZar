@@ -35,9 +35,16 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
     setBedtimeStart(device.schedule.bedtimeStart);
     setBedtimeEnd(device.schedule.bedtimeEnd);
     setDefaultLockMinutes(device.remoteLock.defaultLockDurationMinutes);
-    setMessage(null);
-    setError(null);
-  }, [device.id]);
+  }, [
+    device.id,
+    device.childName,
+    device.deviceName,
+    device.schedule.dailyScreenTimeLimitMinutes,
+    device.schedule.bedtimeEnabled,
+    device.schedule.bedtimeStart,
+    device.schedule.bedtimeEnd,
+    device.remoteLock.defaultLockDurationMinutes,
+  ]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

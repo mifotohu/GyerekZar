@@ -2,9 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateAndroidProjectFiles } from '../server/androidProjectGenerator.ts';
 
-const serverUrl =
+const rawServerUrl =
   process.env.GYEREKZAR_SERVER_URL?.trim() ||
-  'https://ais-pre-7nnodugsznmvtidslsb34j-6986281649.europe-west3.run.app';
+  process.env.APP_URL?.trim() ||
+  '';
+
+const serverUrl = rawServerUrl
+  ? rawServerUrl.replace('://ais-dev-', '://ais-pre-')
+  : 'https://gyerekzar.onrender.com';
 
 const outDir = path.resolve(process.cwd(), 'android-dist');
 fs.rmSync(outDir, { recursive: true, force: true });

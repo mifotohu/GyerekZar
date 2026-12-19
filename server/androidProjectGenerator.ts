@@ -299,7 +299,10 @@ dependencies {
 
 import android.content.Context
 import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 data class AppRuleItem(
     val packageName: String,
@@ -360,7 +363,7 @@ data class ParentalPolicy(
         val deviceReason = isDeviceBlockedNow()
         if (deviceReason != null) return deviceReason
 
-        val candidates = expandPackageAliases(pkg)
+        val candidates = PolicyRepository.expandPackageAliases(pkg)
         val rule = apps.find { candidates.contains(it.packageName.lowercase().trim()) } ?: return null
         return when (rule.status) {
             "blocked" -> "A szülő letiltotta a(z) \${rule.appName} alkalmazást."
@@ -368,17 +371,6 @@ data class ParentalPolicy(
                 "A(z) \${rule.appName} napi \${rule.dailyLimitMinutes} perces limitje lejárt."
             } else null
             else -> null
-        }
-    }
-
-    private fun expandPackageAliases(pkg: String): Set<String> {
-        return when (pkg) {
-            "com.facebook.lite" -> setOf(pkg, "com.facebook.katana")
-            "com.facebook.mlite" -> setOf(pkg, "com.facebook.orca")
-            "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go" -> setOf(pkg, "com.zhiliaoapp.musically")
-            "com.instagram.lite" -> setOf(pkg, "com.instagram.android")
-            "com.google.android.apps.youtube.kids" -> setOf(pkg, "com.google.android.youtube")
-            else -> setOf(pkg)
         }
     }
 
@@ -404,6 +396,21 @@ object PolicyRepository {
     private const val KEY_PAIRING_CODE = "pairing_code"
     private const val KEY_SERVER_URL = "server_http_url"
     private const val KEY_LAST_SYNC_MS = "last_sync_ms"
+    private const val KEY_LOCAL_USAGE_DAY = "local_usage_day"
+
+    fun expandPackageAliases(pkg: String): Set<String> {
+        return when (pkg) {
+            "com.facebook.lite" -> setOf(pkg, "com.facebook.katana")
+            "com.facebook.mlite" -> setOf(pkg, "com.facebook.orca")
+            "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go" -> setOf(pkg, "com.zhiliaoapp.musically")
+            "com.instagram.lite" -> setOf(pkg, "com.instagram.android")
+            "com.google.android.apps.youtube.kids" -> setOf(pkg, "com.google.android.youtube")
+            else -> setOf(pkg)
+        }
+    }
+
+    private fun todayDateKey(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     @Volatile
     var currentPolicy: ParentalPolicy = ParentalPolicy()
@@ -485,8 +492,71 @@ object PolicyRepository {
             .edit()
             .putString(KEY_JSON, rawJson)
             .putLong(KEY_LAST_SYNC_MS, now)
+            .putString(KEY_LOCAL_USAGE_DAY, todayDateKey())
             .apply()
         return parsed
+    }
+
+    fun incrementLocalUsageOffline(context: Context, packageName: String?): ParentalPolicy {
+        if (currentPolicy.deviceId.isBlank()) {
+            load(context)
+        }
+        val policy = currentPolicy
+        if (policy.deviceId.isBlank()) return policy
+
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = todayDateKey()
+        val prevDay = prefs.getString(KEY_LOCAL_USAGE_DAY, null)
+        val isNewDay = prevDay != null && prevDay != today
+
+        val candidates = packageName
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { expandPackageAliases(it) }
+            ?: emptySet()
+
+        val updatedApps = policy.apps.map { rule ->
+            val baseUsed = if (isNewDay) 0 else rule.usedMinutesToday
+            val matched = candidates.isNotEmpty() && candidates.contains(rule.packageName.lowercase().trim())
+            rule.copy(usedMinutesToday = if (matched) (baseUsed + 1).coerceAtMost(1440) else baseUsed)
+        }
+
+        val baseTotal = if (isNewDay) 0 else policy.usedTodayMinutes
+        val updatedPolicy = policy.copy(
+            usedTodayMinutes = (baseTotal + 1).coerceAtMost(1440),
+            apps = updatedApps
+        )
+        currentPolicy = updatedPolicy
+
+        // Persist updated counters inside cached JSON so offline limits survive reboot
+        runCatching {
+            val raw = prefs.getString(KEY_JSON, null)
+            if (raw != null) {
+                val root = JSONObject(raw)
+                val schedule = root.optJSONObject("schedule") ?: JSONObject().also { root.put("schedule", it) }
+                schedule.put("usedScreenTimeTodayMinutes", updatedPolicy.usedTodayMinutes)
+                val appsArr = root.optJSONArray("apps")
+                if (appsArr != null) {
+                    for (i in 0 until appsArr.length()) {
+                        val item = appsArr.getJSONObject(i)
+                        val itemPkg = item.optString("packageName").lowercase().trim()
+                        val updatedItem = updatedApps.find { it.packageName.lowercase().trim() == itemPkg }
+                        if (updatedItem != null) {
+                            item.put("usedMinutesToday", updatedItem.usedMinutesToday)
+                        }
+                    }
+                }
+                prefs.edit()
+                    .putString(KEY_JSON, root.toString())
+                    .putString(KEY_LOCAL_USAGE_DAY, today)
+                    .apply()
+            } else {
+                prefs.edit().putString(KEY_LOCAL_USAGE_DAY, today).apply()
+            }
+        }
+
+        return updatedPolicy
     }
 
     private fun parseDeviceJson(root: JSONObject): ParentalPolicy {
@@ -720,7 +790,12 @@ class RemoteSyncService : Service() {
     }
 
     private fun connectWebSocket() {
-        val wsUrl = PolicyRepository.getServerWsUrl(this)
+        val code = PolicyRepository.getPairingCode(this)?.trim().orEmpty()
+        if (code.length != 6) {
+            return
+        }
+        val baseWsUrl = PolicyRepository.getServerWsUrl(this)
+        val wsUrl = "\$baseWsUrl?pairingCode=\$code"
         val request = Request.Builder().url(wsUrl).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(ws: WebSocket, text: String) {
@@ -835,7 +910,7 @@ class RemoteSyncService : Service() {
                         put("minutes", 1)
                         if (fgPkg != null) put("packageName", fgPkg)
                     }
-                    runCatching {
+                    val syncOk = runCatching {
                         val req = Request.Builder()
                             .url("\$baseUrl/api/device/tick")
                             .post(json.toString().toRequestBody("application/json".toMediaType()))
@@ -846,10 +921,27 @@ class RemoteSyncService : Service() {
                                 val root = JSONObject(body)
                                 val dev = root.optJSONObject("device")
                                 if (dev != null) {
-                                    PolicyRepository.updateFromDeviceJson(this@RemoteSyncService, dev.toString())
+                                    val updated = PolicyRepository.updateFromDeviceJson(
+                                        this@RemoteSyncService,
+                                        dev.toString()
+                                    )
+                                    enforceLockIfNeeded(updated)
+                                    true
+                                } else {
+                                    false
                                 }
+                            } else {
+                                false
                             }
                         }
+                    }.getOrDefault(false)
+
+                    if (!syncOk) {
+                        val offlineUpdated = PolicyRepository.incrementLocalUsageOffline(
+                            this@RemoteSyncService,
+                            fgPkg
+                        )
+                        enforceLockIfNeeded(offlineUpdated)
                     }
                 }
             }
@@ -1370,19 +1462,25 @@ fun GyerekZarHomeScreen(
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
+                    val finalUrl = resp.request.url.toString()
+                    if (finalUrl.contains("accounts.google.com") || raw.trimStart().startsWith("<!", ignoreCase = true) || raw.trimStart().startsWith("<html", ignoreCase = true)) {
+                        throw IllegalStateException(
+                            "A megadott szervercím nem nyilvános (bejelentkezést kér). Másold be a szülői oldal publikus linkjét!"
+                        )
+                    }
                     if (!resp.isSuccessful) {
                         val errText = runCatching { JSONObject(raw).optString("error") }.getOrNull()
                         throw IllegalStateException(
-                            if (!errText.isNullOrBlank()) errText else "Szerver hiba (HTTP \${resp.code})"
+                            if (!errText.isNullOrBlank()) errText else "Nem sikerült a kapcsolódás (HTTP \${resp.code}). Ellenőrizd a szervercímet és a 6 jegyű kódot!"
                         )
                     }
                     if (!raw.trimStart().startsWith("{")) {
                         throw IllegalStateException(
-                            "A szerver nem JSON választ adott — ellenőrizd, hogy a megosztott (ais-pre) címet adtad-e meg."
+                            "A szerver váratlan választ adott — ellenőrizd a megadott szervercímet."
                         )
                     }
                     val devObj = JSONObject(raw).optJSONObject("device")
-                        ?: throw IllegalStateException("Hiányzó készülékadat a válaszból.")
+                        ?: throw IllegalStateException("Hiányzó készülékadat a szerver válaszából.")
                     PolicyRepository.setPairingCode(context, cleanCode)
                     PolicyRepository.updateFromDeviceJson(context, devObj.toString())
                 }
@@ -1405,7 +1503,12 @@ fun GyerekZarHomeScreen(
             }
         }.onFailure { err ->
             statusMsg = null
-            errorMsg = err.message ?: "Nem sikerült kapcsolódni a szerverhez."
+            errorMsg = when (err) {
+                is java.net.UnknownHostException -> "Nincs internetkapcsolat vagy hibás a szervercím."
+                is java.net.SocketTimeoutException -> "A szerver nem válaszolt időben. Próbáld újra néhány másodperc múlva!"
+                is javax.net.ssl.SSLException -> "Biztonságos (HTTPS) kapcsolat hiba — ellenőrizd a szervercímet."
+                else -> err.message ?: "Nem sikerült kapcsolódni a szerverhez."
+            }
         }
     }
 
@@ -1500,8 +1603,13 @@ fun GyerekZarHomeScreen(
                         }
                     }
 
+                    Text(
+                        "Aktív szerver: \$serverUrl",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     TextButton(onClick = { showServerEdit = !showServerEdit }) {
-                        Text(if (showServerEdit) "Szervercím elrejtése" else "Szervercím megtekintése / módosítása")
+                        Text(if (showServerEdit) "Szervercím elrejtése" else "Szervercím módosítása")
                     }
                     if (showServerEdit) {
                         OutlinedTextField(
@@ -1817,26 +1925,26 @@ jobs:
       description: 'Lépésről lépésre útmutató APK fordításhoz, Play Store nélküli telepítéshez és több gyerek telefon párosításához',
       content: `# GyerekZár Android APK — Telepítés és Többeszközös Párosítás
 
-Ez a projekt egy teljes, Google Play Services és Play Store regisztrációtól független Android szülői felügyeleti alkalmazás forráskódja, amely közvetlenül a GyerekZár szervereddel (\`${serverBaseUrl}\`) szinkronizál.
+Ez a projekt egy teljes, Google Play Services és Google Cloud függőségtől mentes Android szülői felügyeleti alkalmazás forráskódja. Párosítás után **internet nélkül (lokálisan) is betartja** a tiltott appokat, az esti zárat és a napi időkorlátokat; internetkapcsolat esetén pedig élőben szinkronizál a szülői szervereddel (\`${serverBaseUrl}\`).
 
-## 1. Közvetlen nyilvános APK letöltési link létrehozása (egyszeri lépés a tulajdonosnak)
+## 1. Közvetlen APK letöltési link létrehozása (ingyenes GitHub fiókkal)
 
-1. Töltsd fel ezt a mappát egy új, nyilvános GitHub tárolóba (\`main\` ágra).
-2. A GitHub **Actions** 2 perc alatt automatikusan lefordítja a \`gyerekzar.apk\` fájlt és létrehozza a **Releases** kiadást.
-3. A szülőknek szóló, bejelentkezés nélkül kattintható közvetlen letöltési link ez lesz:
+1. Töltsd fel ezt a mappát egy GitHub tárolóba (\`main\` ágra).
+2. A GitHub **Actions** ~2 perc alatt automatikusan lefordítja a \`gyerekzar.apk\` fájlt és létrehozza a **Releases** kiadást.
+3. A letöltési link:
    \`https://github.com/<felhasznalonev>/<repo-neve>/releases/latest/download/gyerekzar.apk\`
-4. Ezt a linket mentsd el a GyerekZár webes felületen a **Telepítés és letöltés** fül alján (vagy a \`PUBLIC_APK_URL\` környezeti változóba), így a szülők már csak egyetlen letöltő gombot látnak!
+4. Ezt a linket állítsd be a \`PUBLIC_APK_URL\` környezeti változóba a szülői szervereden (pl. Render.com-on), így az alkalmazáson belüli frissítés is automatikusan működik.
 
 *(Alternatíva saját számítógépen: nyisd meg a mappát Android Studio-ban → **Build → Build APK(s)** → \`app/build/outputs/apk/debug/app-debug.apk\`.)*
 
 ## 2. Telepítés és Párosítás több gyerek telefonjára (Play Store nélkül)
 
 1. A szülői webes felületen regisztrálj egy saját PIN-kódot, majd vedd fel minden gyereked telefonját az **Új gyerek telefon** gombbal. Mindegyik gyerek telefon kap egy egyedi **6 jegyű összekapcsoló kódot** (pl. \`482910\`).
-2. Nyisd meg a kész \`.apk\` fájlt a gyerek telefonján, és engedélyezd az **Ismeretlen alkalmazások telepítését**.
+2. Nyisd meg a kész \`gyerekzar.apk\` fájlt a gyerek telefonján, és engedélyezd az **Ismeretlen alkalmazások telepítését**.
 3. Nyisd meg a **GyerekZár** alkalmazást a gyerek telefonján:
    - Állíts be helyi szülői PIN-kódot a telefonon.
-   - Írd be a szülői felületről leolvasott **6 jegyű kódot**, majd koppints a **Készülék összekapcsolása** gombra.
-   - Engedélyezd a 3 rendszerjogosultságot (Eszközadminisztrátor, Kisegítő lehetőségek, Használati adatok).
+   - Írd be a szülői felületről leolvasott **6 jegyű kódot**, majd koppints az **Összekapcsolás** gombra.
+   - Engedélyezd a **4 rendszerjogosultságot** (Megjelenítés más appok felett, Alkalmazásfigyelő / Kisegítő lehetőségek, Eszközadminisztrátor, Használati adatok hozzáférés) és ajánlottként az **Akkumulátor: Korlátlan** módot.
 `,
     },
   ];

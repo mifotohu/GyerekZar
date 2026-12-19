@@ -38,45 +38,99 @@ import {
 import { generateInstallGuideText } from './server/installGuideGenerator.ts';
 import type { AppCategory, AppFilterStatus } from './src/types/parental.ts';
 
-const PORT = Number(process.env.PORT || 3000);
+function resolvePort(): number {
+  const portArgIdx = process.argv.indexOf('--port');
+  if (portArgIdx !== -1 && process.argv[portArgIdx + 1]) {
+    const cliPort = Number(process.argv[portArgIdx + 1]);
+    if (Number.isFinite(cliPort) && cliPort > 0) return cliPort;
+  }
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  if (Number.isFinite(envPort) && envPort > 0 && envPort !== nginxPort) {
+    return envPort;
+  }
+  return Number(process.env.DEFAULT_APP_PORT) || 3000;
+}
+
+const PORT = resolvePort();
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 
+interface SocketAuthMeta {
+  role: 'parent' | 'child';
+  pairingCode?: string;
+}
+
+const socketAuthMap = new WeakMap<WebSocket, SocketAuthMeta>();
+
+function sendSnapshotToSocket(socket: WebSocket, eventName: 'policy:init' | 'policy:updated'): void {
+  if (socket.readyState !== WebSocket.OPEN) return;
+  const meta = socketAuthMap.get(socket);
+  if (!meta) return;
+  const full = getFamilyPolicySnapshot();
+  if (meta.role === 'parent') {
+    socket.send(JSON.stringify({ event: eventName, payload: full }));
+    return;
+  }
+  if (meta.role === 'child' && meta.pairingCode) {
+    const dev = full.devices.find((d) => d.pairingCode === meta.pairingCode);
+    if (dev) {
+      socket.send(
+        JSON.stringify({
+          event: eventName,
+          payload: {
+            parent: null,
+            devices: [dev],
+            serverTime: full.serverTime,
+          },
+        })
+      );
+    }
+  }
+}
+
 server.on('upgrade', (request, socket, head) => {
   try {
-    const pathname = new URL(request.url || '/', 'http://localhost').pathname;
-    if (pathname === '/ws') {
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
-      });
+    const parsedUrl = new URL(request.url || '/', 'http://localhost');
+    if (parsedUrl.pathname !== '/ws') return;
+
+    const tokenParam = parsedUrl.searchParams.get('token')?.trim() || undefined;
+    const pairingParam = parsedUrl.searchParams.get('pairingCode')?.replace(/\D/g, '') || '';
+
+    let meta: SocketAuthMeta | null = null;
+    if (verifySessionToken(tokenParam)) {
+      meta = { role: 'parent' };
+    } else if (pairingParam.length === 6 && findDevice(undefined, pairingParam)) {
+      meta = { role: 'child', pairingCode: pairingParam };
     }
+
+    if (!meta) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const verifiedMeta = meta;
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      socketAuthMap.set(ws, verifiedMeta);
+      wss.emit('connection', ws, request);
+    });
   } catch {
     socket.destroy();
   }
 });
 
 function broadcastFamilyUpdate(): void {
-  const payload = JSON.stringify({
-    event: 'policy:updated',
-    payload: getFamilyPolicySnapshot(),
-  });
   for (const client of wss.clients) {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(payload);
-    }
+    sendSnapshotToSocket(client, 'policy:updated');
   }
 }
 
 wss.on('connection', (socket) => {
-  socket.send(
-    JSON.stringify({
-      event: 'policy:init',
-      payload: getFamilyPolicySnapshot(),
-    })
-  );
+  sendSnapshotToSocket(socket, 'policy:init');
 });
 
 setInterval(() => {
@@ -101,16 +155,45 @@ function requireParentAuth(req: Request, res: Response, next: NextFunction): voi
 }
 
 function resolvePublicServerUrl(req: Request): string {
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : '';
+  const isLocalHost =
+    !safeHost ||
+    safeHost.startsWith('localhost') ||
+    safeHost.startsWith('127.0.0.1') ||
+    safeHost.startsWith('0.0.0.0');
+
+  if (!isLocalHost) {
+    const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    const proto = protoHeader === 'https' || safeHost.endsWith('.run.app') ? 'https' : 'http';
+    return `${proto}://${safeHost}`;
+  }
+
   const envUrl = process.env.APP_URL?.trim();
-  if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
+  if (
+    envUrl &&
+    envUrl !== 'MY_APP_URL' &&
+    /^https?:\/\//i.test(envUrl) &&
+    !envUrl.includes('ais-dev-')
+  ) {
     return envUrl.replace(/\/+$/, '');
   }
-  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000');
-  const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : 'localhost:3000';
-  const protoHeader = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
-  const proto = protoHeader === 'https' ? 'https' : 'http';
-  return `${proto}://${safeHost}`;
+
+  if (safeHost) {
+    const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    return `${protoHeader === 'https' ? 'https' : 'http'}://${safeHost}`;
+  }
+  return `http://localhost:${PORT}`;
 }
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    service: 'GyerekZár',
+    version: ANDROID_APK_VERSION.versionName,
+    serverTime: Date.now(),
+  });
+});
 
 // --- Auth & Parent Registration Endpoints ---
 app.get('/api/auth/status', (req: Request, res: Response) => {
@@ -120,6 +203,8 @@ app.get('/api/auth/status', (req: Request, res: Response) => {
     usingEnvOverride: isEnvPinActive(),
     authenticated: verifySessionToken(token),
     parent: getParentProfile(),
+    serverUrl: resolvePublicServerUrl(req),
+    apkDownloadUrl: getApkDownloadUrl(),
   });
 });
 
@@ -164,7 +249,7 @@ app.post('/api/pin/change', requireParentAuth, (req: Request, res: Response) => 
 });
 
 // --- Device & Child Sync Endpoints ---
-app.get('/api/device/state', (_req: Request, res: Response) => {
+app.get('/api/device/state', requireParentAuth, (_req: Request, res: Response) => {
   res.json(getFamilyPolicySnapshot());
 });
 
@@ -188,7 +273,14 @@ app.post('/api/device/pair', (req: Request, res: Response) => {
     return;
   }
   broadcastFamilyUpdate();
-  res.json({ device: result.device, snapshot: result.snapshot });
+  res.json({
+    device: result.device,
+    snapshot: {
+      parent: null,
+      devices: [result.device],
+      serverTime: Date.now(),
+    },
+  });
 });
 
 app.post('/api/device/tick', (req: Request, res: Response) => {
@@ -206,23 +298,46 @@ app.post('/api/device/tick', (req: Request, res: Response) => {
     return;
   }
   broadcastFamilyUpdate();
-  res.json(result);
+  res.json({
+    allowed: result.allowed,
+    blockReason: result.blockReason,
+    device: result.device,
+    snapshot: {
+      parent: null,
+      devices: [result.device],
+      serverTime: Date.now(),
+    },
+  });
 });
 
 app.post('/api/device/child-unlock', (req: Request, res: Response) => {
   const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
+  const pairingCode = typeof req.body?.pairingCode === 'string' ? req.body.pairingCode : '';
   const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
   if (!verifyParentPin(pin)) {
     res.status(401).json({ error: 'Hibás szülői PIN-kód.' });
     return;
   }
-  const snapshot = clearRemoteLockForDevice(deviceId || 'ALL', 'child_pin');
+  const target = findDevice(deviceId || undefined, pairingCode || undefined);
+  if (!target) {
+    res.status(404).json({ error: 'Készülék nem található.' });
+    return;
+  }
+  const snapshot = clearRemoteLockForDevice(target.id, 'child_pin');
   if (!snapshot) {
     res.status(404).json({ error: 'Készülék nem található.' });
     return;
   }
   broadcastFamilyUpdate();
-  res.json({ ok: true, snapshot });
+  const updatedDevice = snapshot.devices.find((d) => d.id === target.id) || target;
+  res.json({
+    ok: true,
+    snapshot: {
+      parent: null,
+      devices: [updatedDevice],
+      serverTime: snapshot.serverTime,
+    },
+  });
 });
 
 // --- Parent Protected Child Device Management ---
@@ -455,7 +570,7 @@ self.addEventListener('activate', async () => {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: { server, path: '/vite-hmr' },
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server, path: '/vite-hmr' },
       },
       appType: 'spa',
     });
