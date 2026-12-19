@@ -710,7 +710,9 @@ export function deleteChildDevice(
 
 export function pairChildDeviceByCode(
   pairingCode: string,
-  deviceModel?: string
+  deviceModel?: string,
+  appVersionCode?: number | null,
+  appVersionName?: string | null
 ): { ok: true; device: ChildDevice; snapshot: FamilyPolicySnapshot } | { ok: false; error: string } {
   const clean = pairingCode.replace(/\D/g, '');
   const device = state.devices.find((d) => d.pairingCode === clean);
@@ -724,6 +726,12 @@ export function pairChildDeviceByCode(
   device.lastHeartbeatAt = Date.now();
   if (deviceModel && deviceModel.trim().length > 0) {
     device.deviceModel = deviceModel.trim().slice(0, 48);
+  }
+  if (typeof appVersionCode === 'number' && Number.isFinite(appVersionCode) && appVersionCode > 0) {
+    device.appVersionCode = Math.round(appVersionCode);
+  }
+  if (typeof appVersionName === 'string' && appVersionName.trim().length > 0) {
+    device.appVersionName = appVersionName.trim().slice(0, 24);
   }
   appendDeviceAudit(device, 'device_sync', `${device.deviceName} sikeresen párosítva (${clean}).`);
   saveState(state);
@@ -985,7 +993,9 @@ export function recordChildHeartbeat(
   deviceId?: string,
   pairingCode?: string,
   minutesIncrement = 0,
-  packageName?: string
+  packageName?: string,
+  appVersionCode?: number | null,
+  appVersionName?: string | null
 ): {
   allowed: boolean;
   blockReason: string | null;
@@ -997,6 +1007,12 @@ export function recordChildHeartbeat(
 
   device.paired = true;
   device.lastHeartbeatAt = Date.now();
+  if (typeof appVersionCode === 'number' && Number.isFinite(appVersionCode) && appVersionCode > 0) {
+    device.appVersionCode = Math.round(appVersionCode);
+  }
+  if (typeof appVersionName === 'string' && appVersionName.trim().length > 0) {
+    device.appVersionName = appVersionName.trim().slice(0, 24);
+  }
 
   if (device.remoteLock.isLocked) {
     saveState(state);
@@ -1118,8 +1134,11 @@ function normalizeHttpUrl(raw: string | null | undefined): string | null {
   return null;
 }
 
-export function getApkDownloadUrl(): string | null {
-  return normalizeHttpUrl(state.apkDownloadUrl) || normalizeHttpUrl(process.env.PUBLIC_APK_URL);
+export const DEFAULT_APK_DOWNLOAD_URL =
+  'https://github.com/mifotohu/GyerekZar/releases/latest/download/gyerekzar.apk';
+
+export function getApkDownloadUrl(): string {
+  return normalizeHttpUrl(process.env.PUBLIC_APK_URL) || DEFAULT_APK_DOWNLOAD_URL;
 }
 
 export function setApkDownloadUrl(

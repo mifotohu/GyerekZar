@@ -102,8 +102,8 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
           triggeredWarningsRef.current.add(t);
         }
       }
-      // 10 seconds gentle red pulse, then disappear
-      setFlashUntilMs(Date.now() + 10_000);
+      // 4.5 seconds gentle red pulse, then disappear
+      setFlashUntilMs(Date.now() + 4_500);
     }
   }, [isDeviceLocked, remainingDailyMinutes]);
 

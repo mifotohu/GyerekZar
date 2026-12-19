@@ -1,40 +1,43 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpCircle,
   Check,
   Copy,
   Download,
   FileText,
-  Settings2,
   Trash2,
 } from 'lucide-react';
 import type { ChildDevice } from '../types/parental';
-import { fetchApkConfigApi, updateApkConfigApi } from '../lib/api';
+import { fetchApkConfigApi } from '../lib/api';
 import { generateInstallGuideText } from '../lib/installGuideText';
 import { PWAInstallButton } from './PWAInstallButton';
+
+const DEFAULT_APK_URL =
+  'https://github.com/mifotohu/GyerekZar/releases/latest/download/gyerekzar.apk';
 
 interface AndroidApkExportPanelProps {
   token?: string | null;
   device?: ChildDevice | null;
   serverUrl?: string;
   initialApkUrl?: string | null;
+  latestApkVersionName?: string;
+  hasAppUpdate?: boolean;
   isPublicPreview?: boolean;
   onOpenAuth?: () => void;
 }
 
 export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
-  token = null,
   device = null,
   serverUrl: serverUrlProp,
   initialApkUrl = null,
+  latestApkVersionName = '1.4.0',
+  hasAppUpdate = false,
   isPublicPreview = false,
   onOpenAuth,
 }) => {
-  const [apkDownloadUrl, setApkDownloadUrl] = useState<string | null>(initialApkUrl);
-  const [showApkUrlEditor, setShowApkUrlEditor] = useState(false);
-  const [apkUrlDraft, setApkUrlDraft] = useState(initialApkUrl || '');
-  const [savingApkUrl, setSavingApkUrl] = useState(false);
-  const [apkUrlMsg, setApkUrlMsg] = useState<string | null>(null);
-  const [apkUrlErr, setApkUrlErr] = useState<string | null>(null);
+  const [apkDownloadUrl, setApkDownloadUrl] = useState<string>(
+    initialApkUrl || DEFAULT_APK_URL
+  );
   const [copiedKey, setCopiedKey] = useState<'server' | 'code' | 'apk' | 'guide' | null>(null);
 
   const serverUrl = (serverUrlProp || window.location.origin).replace(/\/+$/, '');
@@ -45,11 +48,12 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
     fetchApkConfigApi()
       .then((res) => {
         if (!mounted) return;
-        setApkDownloadUrl(res.apkDownloadUrl);
-        setApkUrlDraft(res.apkDownloadUrl || '');
+        if (res.apkDownloadUrl) {
+          setApkDownloadUrl(res.apkDownloadUrl);
+        }
       })
       .catch(() => {
-        // Silent fallback to initial prop
+        // Silent fallback to default GitHub Release URL
       });
     return () => {
       mounted = false;
@@ -85,25 +89,6 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
     window.setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  const handleSaveApkUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!token) return;
-    setSavingApkUrl(true);
-    setApkUrlMsg(null);
-    setApkUrlErr(null);
-    try {
-      const res = await updateApkConfigApi(token, apkUrlDraft.trim());
-      setApkDownloadUrl(res.apkDownloadUrl);
-      setApkUrlDraft(res.apkDownloadUrl || '');
-      setApkUrlMsg('A letöltési link elmentve.');
-      setShowApkUrlEditor(false);
-    } catch (err) {
-      setApkUrlErr(err instanceof Error ? err.message : 'Nem sikerült a link mentése.');
-    } finally {
-      setSavingApkUrl(false);
-    }
-  };
-
   return (
     <div className="space-y-6 max-w-4xl">
       {/* Primary Action Card: APK Download + Guide */}
@@ -118,31 +103,32 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
-          {apkDownloadUrl ? (
-            <a
-              href={apkDownloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
-            >
-              <Download className="w-4 h-4 shrink-0" />
-              GyerekZár alkalmazás letöltése (.apk)
-            </a>
-          ) : (
-            <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-700">
-              Az APK letöltési linkje még nincs megadva.
-              {token && (
-                <button
-                  type="button"
-                  onClick={() => setShowApkUrlEditor(true)}
-                  className="ml-2 text-blue-700 font-semibold hover:underline"
-                >
-                  Link megadása
-                </button>
-              )}
+        {hasAppUpdate && (
+          <div className="flex items-start gap-3 p-4 bg-amber-50 border border-amber-300 rounded-lg text-sm text-amber-950">
+            <ArrowUpCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-semibold">
+                Új GyerekZár verzió érhető el (v{latestApkVersionName})
+              </div>
+              <p className="text-xs text-amber-900">
+                A gyerek telefonján régebbi verzió fut. Nyissa meg rajta a GyerekZár appot, és
+                koppintson a <strong>Frissítés letöltése és telepítése</strong> gombra (vagy töltse
+                le itt az új APK-t — törlés nélkül felültelepül).
+              </p>
             </div>
-          )}
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
+          <a
+            href={apkDownloadUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            GyerekZár alkalmazás letöltése (.apk)
+          </a>
 
           <a
             href="/api/telepitesi-utmutato"
@@ -163,56 +149,6 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
             </button>
           )}
         </div>
-
-        {/* Parent-only optional APK URL setting */}
-        {token && (
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => setShowApkUrlEditor((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800"
-            >
-              <Settings2 className="w-3.5 h-3.5" />
-              {showApkUrlEditor ? 'Link beállítás bezárása' : 'APK letöltési link módosítása'}
-            </button>
-
-            {apkUrlMsg && !showApkUrlEditor && (
-              <div className="mt-2 text-xs text-emerald-700 font-medium">{apkUrlMsg}</div>
-            )}
-
-            {showApkUrlEditor && (
-              <form
-                onSubmit={handleSaveApkUrl}
-                className="mt-3 pt-3 border-t border-slate-100 space-y-2"
-              >
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="url"
-                    value={apkUrlDraft}
-                    onChange={(e) => setApkUrlDraft(e.target.value)}
-                    placeholder="https://github.com/felhasznalo/repo/releases/latest/download/gyerekzar.apk"
-                    className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                  <button
-                    type="submit"
-                    disabled={savingApkUrl}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg whitespace-nowrap"
-                  >
-                    {savingApkUrl ? 'Mentés...' : 'Mentés'}
-                  </button>
-                </div>
-                <p className="text-xs text-slate-500 break-all">
-                  Jelenleg mentett link: {apkDownloadUrl || 'nincs megadva'}
-                </p>
-              </form>
-            )}
-            {apkUrlErr && (
-              <div role="alert" className="mt-2 text-xs text-red-700">
-                {apkUrlErr}
-              </div>
-            )}
-          </div>
-        )}
       </section>
 
       {/* Step 1: Parent Phone */}

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowUpCircle,
   Clock,
   Download,
   KeyRound,
@@ -192,6 +193,16 @@ export default function App() {
 
   const resolvedServerUrl = (authStatus.serverUrl || window.location.origin).replace(/\/+$/, '');
   const isPrivateDevHost = resolvedServerUrl.includes('ais-dev-');
+  const latestApkVersionCode = authStatus.latestApkVersionCode ?? 0;
+  const latestApkVersionName = authStatus.latestApkVersionName || '1.4.0';
+  const outdatedDevices = family.devices.filter(
+    (d) =>
+      d.paired &&
+      typeof d.appVersionCode === 'number' &&
+      latestApkVersionCode > 0 &&
+      d.appVersionCode < latestApkVersionCode
+  );
+  const hasAppUpdate = outdatedDevices.length > 0;
 
   const handleHeaderLockToggle = async () => {
     setActionError(null);
@@ -258,7 +269,13 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.id === 'apk' && hasAppUpdate && (
+                  <ArrowUpCircle
+                    className="w-4 h-4 text-amber-600 shrink-0"
+                    aria-label="Új verzió érhető el"
+                  />
+                )}
               </button>
             );
           })}
@@ -311,7 +328,13 @@ export default function App() {
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1 text-left">{item.label}</span>
+                    {item.id === 'apk' && hasAppUpdate && (
+                      <ArrowUpCircle
+                        className="w-4 h-4 text-amber-600 shrink-0"
+                        aria-label="Új verzió érhető el"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -348,6 +371,18 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {hasAppUpdate && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('apk')}
+                title={`Új verzió érhető el: v${latestApkVersionName}`}
+                aria-label={`Új verzió érhető el: v${latestApkVersionName}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                <ArrowUpCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="hidden sm:inline">Frissítés</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={headerBusy}
@@ -454,6 +489,8 @@ export default function App() {
               device={activeDevice}
               serverUrl={resolvedServerUrl}
               initialApkUrl={authStatus.apkDownloadUrl}
+              latestApkVersionName={latestApkVersionName}
+              hasAppUpdate={hasAppUpdate}
             />
           )}
           {activeTab === 'security' && (

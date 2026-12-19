@@ -1,5 +1,14 @@
-import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, Search, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import type {
   AppCategory,
   AppFilterStatus,
@@ -7,6 +16,7 @@ import type {
   FamilyPolicySnapshot,
 } from '../types/parental';
 import { addAppRuleApi, deleteAppRuleApi, updateAppRuleApi } from '../lib/api';
+import { generateDailyUsageReportText } from '../lib/usageReportText';
 
 interface AppFilterPanelProps {
   token: string;
@@ -42,6 +52,49 @@ export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
   const [newStatus, setNewStatus] = useState<AppFilterStatus>('blocked');
   const [newLimit, setNewLimit] = useState('30');
   const [adding, setAdding] = useState(false);
+  const [copiedReport, setCopiedReport] = useState(false);
+
+  const usageReportText = useMemo(() => generateDailyUsageReportText(device), [device]);
+
+  const handleCopyUsage = async () => {
+    try {
+      await navigator.clipboard.writeText(usageReportText);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = usageReportText;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    setCopiedReport(true);
+    window.setTimeout(() => setCopiedReport(false), 2000);
+  };
+
+  const handleDownloadUsageTxt = () => {
+    const blob = new Blob([usageReportText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const safeChild = device.childName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'gyerek';
+    a.href = url;
+    a.download = `gyerekzar-napi-hasznalat-${safeChild}-${dateStamp}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const extractPackageId = (raw: string): string => {
+    const trimmed = raw.trim();
+    const match = trimmed.match(/[?&]id=([a-zA-Z0-9._]+)/);
+    if (match && match[1]) {
+      return match[1].toLowerCase();
+    }
+    return trimmed;
+  };
 
   const filteredApps = device.apps.filter((app) => {
     const matchesStatus = statusFilter === 'all' || app.status === statusFilter;
@@ -400,6 +453,37 @@ export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
         </div>
       </section>
 
+      {/* Daily Usage Export (.txt / Copy) */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="space-y-0.5">
+          <h3 className="text-sm font-semibold text-slate-900">
+            Napi használat letöltése vagy másolása
+          </h3>
+          <p className="text-xs text-slate-500">
+            {device.childName} mai képernyőideje és alkalmazásonkénti listája egyszerű szövegként
+            (.txt).
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleCopyUsage}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+          >
+            {copiedReport ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
+            {copiedReport ? 'Kimásolva' : 'Lista másolása'}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadUsageTxt}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Letöltés (.txt)
+          </button>
+        </div>
+      </section>
+
       {/* Collapsible Add Extra App */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <button
@@ -423,38 +507,64 @@ export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
         </button>
 
         {showAddCustom && (
-          <form
-            onSubmit={handleAddApp}
-            className="px-6 pb-6 pt-4 border-t border-slate-200 grid grid-cols-1 md:grid-cols-6 gap-4 items-end"
-          >
-            <div className="md:col-span-1">
-              <label htmlFor="new-app-name" className="block text-xs font-medium text-slate-600 mb-1">
-                Alkalmazás neve
-              </label>
-              <input
-                id="new-app-name"
-                type="text"
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Pl. Brawl Stars"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
+          <div className="px-6 pb-6 pt-4 border-t border-slate-200 space-y-5">
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2 text-xs text-slate-700 leading-relaxed">
+              <div className="font-semibold text-slate-900">
+                Hogyan adhat hozzá új alkalmazást? (4 egyszerű lépés)
+              </div>
+              <ol className="list-decimal list-inside space-y-1">
+                <li>
+                  Nyissa meg a <strong>Google Play Áruházat</strong> (vagy böngészőben a{' '}
+                  <span className="font-mono">play.google.com</span> oldalt), és keresse meg az
+                  alkalmazást.
+                </li>
+                <li>
+                  Koppintson a <strong>Megosztás → Link másolása</strong> gombra.
+                </li>
+                <li>
+                  Illessze be a kimásolt linket a <strong>Telefonos azonosító</strong> mezőbe — a
+                  rendszer automatikusan kiszedi belőle az azonosítót (pl.{' '}
+                  <span className="font-mono">com.supercell.clashroyale</span>).
+                </li>
+                <li>
+                  Adja meg az alkalmazás nevét, válassza ki a tiltást vagy napi limitet, és
+                  kattintson a <strong>Hozzáadás</strong> gombra.
+                </li>
+              </ol>
             </div>
-            <div className="md:col-span-2">
-              <label htmlFor="new-app-pkg" className="block text-xs font-medium text-slate-600 mb-1">
-                Telefonos azonosító (pl. a Google Play link végéről)
-              </label>
-              <input
-                id="new-app-pkg"
-                type="text"
-                required
-                value={newPackage}
-                onChange={(e) => setNewPackage(e.target.value)}
-                placeholder="pl. com.example.jatek"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
+
+            <form
+              onSubmit={handleAddApp}
+              className="grid grid-cols-1 md:grid-cols-6 gap-4 items-end"
+            >
+              <div className="md:col-span-1">
+                <label htmlFor="new-app-name" className="block text-xs font-medium text-slate-600 mb-1">
+                  Alkalmazás neve
+                </label>
+                <input
+                  id="new-app-name"
+                  type="text"
+                  required
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Pl. Clash Royale"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label htmlFor="new-app-pkg" className="block text-xs font-medium text-slate-600 mb-1">
+                  Telefonos azonosító (vagy Play Áruház link)
+                </label>
+                <input
+                  id="new-app-pkg"
+                  type="text"
+                  required
+                  value={newPackage}
+                  onChange={(e) => setNewPackage(extractPackageId(e.target.value))}
+                  placeholder="pl. com.example.jatek vagy Play link"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
             <div>
               <label htmlFor="new-app-cat" className="block text-xs font-medium text-slate-600 mb-1">
                 Típus
@@ -510,6 +620,7 @@ export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
               </button>
             </div>
           </form>
+          </div>
         )}
       </section>
     </div>

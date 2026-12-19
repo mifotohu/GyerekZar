@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 4,
-  versionName: '1.3.0',
+  versionCode: 5,
+  versionName: '1.4.0',
   notes:
-    'Beépített https://gyerekzar.ai.studio kapcsolat, automatikus szervercím-javítás és egyszerűsített párosítás.',
+    '5 és 1 perces piros figyelmeztető sáv a képernyő tetején (4,5 mp), frissítésjelző ikon és verziószám-szinkron.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -757,6 +757,7 @@ import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
@@ -764,16 +765,28 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.TextView
 import kotlinx.coroutines.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class RemoteSyncService : Service() {
@@ -793,6 +806,10 @@ class RemoteSyncService : Service() {
     private var lastWasLocked = false
     private var lastWatchdogTriggerMs = 0L
     private var lastKnownForegroundPkg: String? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeWarningView: TextView? = null
+    private val shownWarningsToday = mutableSetOf<String>()
+    private var lastNotifiedVersionCode: Int = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -802,6 +819,7 @@ class RemoteSyncService : Service() {
         startPolicyPollLoop()
         startForegroundWatchdogLoop()
         startUsageTickLoop()
+        startUpdateCheckLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -884,7 +902,159 @@ class RemoteSyncService : Service() {
             launchLockOverlay(lockReason!!, null)
         }
         lastWasLocked = lockedNow
+        if (!lockedNow) {
+            checkRemainingTimeWarnings(policy)
+        }
         checkForegroundBlockNow(policy)
+    }
+
+    private fun checkRemainingTimeWarnings(policy: ParentalPolicy) {
+        if (policy.deviceId.isBlank() || !Settings.canDrawOverlays(this)) return
+        val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+        val totalRemaining = policy.dailyLimitMinutes - policy.usedTodayMinutes
+        if (totalRemaining == 5 || totalRemaining == 1) {
+            val key = "\$dayKey:total:\$totalRemaining"
+            if (shownWarningsToday.add(key)) {
+                val msg = if (totalRemaining == 1) {
+                    "Figyelem! 1 perc maradt a napi képernyőidőből!"
+                } else {
+                    "Figyelem! 5 perc maradt a napi képernyőidőből!"
+                }
+                showTopWarningBanner(msg)
+                return
+            }
+        }
+
+        if (!hasUsageStatsPermission()) return
+        val fgPkg = detectForegroundPackage() ?: return
+        val candidates = PolicyRepository.expandPackageAliases(fgPkg.lowercase().trim())
+        val rule = policy.apps.find {
+            it.status == "limited" &&
+                it.dailyLimitMinutes > 0 &&
+                candidates.contains(it.packageName.lowercase().trim())
+        } ?: return
+        val appRemaining = rule.dailyLimitMinutes - rule.usedMinutesToday
+        if (appRemaining == 5 || appRemaining == 1) {
+            val key = "\$dayKey:app:\${rule.packageName}:\$appRemaining"
+            if (shownWarningsToday.add(key)) {
+                val msg = if (appRemaining == 1) {
+                    "Figyelem! 1 perc maradt: \${rule.appName}"
+                } else {
+                    "Figyelem! 5 perc maradt: \${rule.appName}"
+                }
+                showTopWarningBanner(msg)
+            }
+        }
+    }
+
+    private fun showTopWarningBanner(message: String) {
+        if (!Settings.canDrawOverlays(this)) return
+        mainHandler.post {
+            runCatching {
+                val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                activeWarningView?.let { old ->
+                    runCatching { wm.removeView(old) }
+                    activeWarningView = null
+                }
+
+                val density = resources.displayMetrics.density
+                val tv = TextView(this).apply {
+                    text = message
+                    setTextColor(Color.WHITE)
+                    textSize = 15f
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    val hPad = (20 * density).toInt()
+                    val vPad = (16 * density).toInt()
+                    setPadding(hPad, vPad, hPad, vPad)
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#DC2626"))
+                        cornerRadius = 14 * density
+                    }
+                    elevation = 12 * density
+                }
+
+                val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    overlayType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    y = (36 * density).toInt()
+                    horizontalMargin = 0.04f
+                }
+
+                wm.addView(tv, params)
+                activeWarningView = tv
+
+                mainHandler.postDelayed({
+                    if (activeWarningView === tv) {
+                        runCatching { wm.removeView(tv) }
+                        activeWarningView = null
+                    }
+                }, 4_500L)
+            }
+        }
+    }
+
+    private fun startUpdateCheckLoop() {
+        scope.launch {
+            while (isActive) {
+                runCatching {
+                    val baseUrl = PolicyRepository.getServerHttpUrl(this@RemoteSyncService)
+                    val req = Request.Builder().url("\$baseUrl/api/android/version").get().build()
+                    client.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (resp.isSuccessful && raw.trimStart().startsWith("{")) {
+                            val obj = JSONObject(raw)
+                            val remoteCode = obj.optInt("versionCode", BuildConfig.VERSION_CODE)
+                            val remoteName = obj.optString("versionName", BuildConfig.VERSION_NAME)
+                            if (remoteCode > BuildConfig.VERSION_CODE && remoteCode != lastNotifiedVersionCode) {
+                                lastNotifiedVersionCode = remoteCode
+                                postUpdateNotification(remoteName)
+                            }
+                        }
+                    }
+                }
+                delay(6 * 60 * 60 * 1000L)
+            }
+        }
+    }
+
+    private fun postUpdateNotification(remoteName: String) {
+        val channelId = "gyerekzar_updates"
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(channelId, "GyerekZár frissítések", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+        val openIntent = Intent(this, MainActivity::class.java)
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pi = PendingIntent.getActivity(this, 2002, openIntent, piFlags)
+        val notif = Notification.Builder(this, channelId)
+            .setContentTitle("Új GyerekZár verzió: v\$remoteName")
+            .setContentText("Nyisd meg a GyerekZár appot a frissítéshez.")
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(2002, notif)
     }
 
     private fun checkForegroundBlockNow(policy: ParentalPolicy) {
@@ -964,6 +1134,8 @@ class RemoteSyncService : Service() {
                     val json = JSONObject().apply {
                         put("pairingCode", code)
                         put("minutes", 1)
+                        put("appVersionCode", BuildConfig.VERSION_CODE)
+                        put("appVersionName", BuildConfig.VERSION_NAME)
                         if (fgPkg != null) put("packageName", fgPkg)
                     }
                     val syncOk = runCatching {
@@ -1043,6 +1215,11 @@ class RemoteSyncService : Service() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        activeWarningView?.let { v ->
+            runCatching { (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) }
+            activeWarningView = null
+        }
         webSocket?.close(1000, "Service stopped")
         scope.cancel()
         super.onDestroy()
@@ -1524,6 +1701,8 @@ fun GyerekZarHomeScreen(
                 val bodyJson = JSONObject().apply {
                     put("pairingCode", cleanCode)
                     put("deviceModel", Build.MODEL ?: "Android telefon")
+                    put("appVersionCode", BuildConfig.VERSION_CODE)
+                    put("appVersionName", BuildConfig.VERSION_NAME)
                 }
                 val req = Request.Builder()
                     .url("\$normalizedOrigin/api/device/pair")
@@ -1605,6 +1784,36 @@ fun GyerekZarHomeScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("GyerekZár (v\${BuildConfig.VERSION_NAME}) — Gyerek telefon", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+
+        val topHasNewer = remoteVersionCode != null && remoteVersionCode!! > BuildConfig.VERSION_CODE
+        if (isUnlocked && topHasNewer && remoteApkUrl != null) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "↑ Új verzió érhető el: v\$remoteVersionName",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Töltsd le és telepítsd a frissítést — a PIN, a párosítás és az engedélyek megmaradnak.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Button(
+                        onClick = { scope.launch { downloadAndInstallApk(remoteApkUrl!!) } },
+                        enabled = !updatingApp && !checkingUpdate,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (updatingApp) "Letöltés (\${updateProgress ?: 0}%)..." else "Frissítés most")
+                    }
+                }
+            }
+        }
 
         if (!isPinConfigured) {
             Text("1. lépés: Állíts be egy 4–8 számjegyű helyi PIN-kódot (ez védi a GyerekZár beállításait ezen a telefonon).")

@@ -22,7 +22,6 @@ import {
   pairChildDeviceByCode,
   recordChildHeartbeat,
   resetDailyUsageCounters,
-  setApkDownloadUrl,
   setRemoteLockForDevice,
   setupInitialParentAndPin,
   updateAppRuleForDevice,
@@ -205,6 +204,8 @@ app.get('/api/auth/status', (req: Request, res: Response) => {
     parent: getParentProfile(),
     serverUrl: resolvePublicServerUrl(req),
     apkDownloadUrl: getApkDownloadUrl(),
+    latestApkVersionCode: ANDROID_APK_VERSION.versionCode,
+    latestApkVersionName: ANDROID_APK_VERSION.versionName,
   });
 });
 
@@ -271,7 +272,13 @@ app.post('/api/device/pair', (req: Request, res: Response) => {
       ? String(req.body.pairingCode)
       : '';
   const deviceModel = typeof req.body?.deviceModel === 'string' ? req.body.deviceModel : undefined;
-  const result = pairChildDeviceByCode(pairingCode, deviceModel);
+  const appVersionCode =
+    typeof req.body?.appVersionCode === 'number' && Number.isFinite(req.body.appVersionCode)
+      ? req.body.appVersionCode
+      : null;
+  const appVersionName =
+    typeof req.body?.appVersionName === 'string' ? req.body.appVersionName : null;
+  const result = pairChildDeviceByCode(pairingCode, deviceModel, appVersionCode, appVersionName);
   if (!result.ok) {
     res.status(400).json({ error: result.error });
     return;
@@ -299,7 +306,20 @@ app.post('/api/device/tick', (req: Request, res: Response) => {
       : 0;
   const packageName =
     typeof req.body?.packageName === 'string' ? req.body.packageName.trim() : undefined;
-  const result = recordChildHeartbeat(deviceId, pairingCode, minutes, packageName);
+  const appVersionCode =
+    typeof req.body?.appVersionCode === 'number' && Number.isFinite(req.body.appVersionCode)
+      ? req.body.appVersionCode
+      : null;
+  const appVersionName =
+    typeof req.body?.appVersionName === 'string' ? req.body.appVersionName : null;
+  const result = recordChildHeartbeat(
+    deviceId,
+    pairingCode,
+    minutes,
+    packageName,
+    appVersionCode,
+    appVersionName
+  );
   if (!result) {
     res.status(404).json({ error: 'Készülék nem található.' });
     return;
@@ -500,14 +520,8 @@ app.get('/api/android/version', (_req: Request, res: Response) => {
   });
 });
 
-app.put('/api/apk-config', requireParentAuth, (req: Request, res: Response) => {
-  const raw = typeof req.body?.apkDownloadUrl === 'string' ? req.body.apkDownloadUrl : null;
-  const result = setApkDownloadUrl(raw);
-  if (!result.ok) {
-    res.status(400).json({ error: result.error });
-    return;
-  }
-  res.json({ apkDownloadUrl: result.apkDownloadUrl });
+app.put('/api/apk-config', requireParentAuth, (_req: Request, res: Response) => {
+  res.status(403).json({ error: 'Az APK letöltési linkje rögzítve van, nem módosítható.' });
 });
 
 app.get('/api/android-files', (req: Request, res: Response) => {

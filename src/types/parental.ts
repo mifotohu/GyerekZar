@@ -51,6 +51,8 @@ export interface ChildDevice {
   deviceName: string;
   deviceModel: string;
   androidVersion: string;
+  appVersionCode?: number | null;
+  appVersionName?: string | null;
   paired: boolean;
   lastHeartbeatAt: number;
   schedule: ScheduleRule;
@@ -77,6 +79,8 @@ export interface AuthStatusResponse {
   parent: ParentProfile | null;
   serverUrl?: string;
   apkDownloadUrl?: string | null;
+  latestApkVersionCode?: number;
+  latestApkVersionName?: string;
 }
 
 export interface AndroidFileEntry {
