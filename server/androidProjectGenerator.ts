@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 3,
-  versionName: '1.2.0',
+  versionCode: 4,
+  versionName: '1.3.0',
   notes:
-    'Alkalmazáson belüli 1-kattintásos frissítés, egyszerűsített 4 pontos engedélylista és valós összekapcsolás-ellenőrzés.',
+    'Beépített https://gyerekzar.ai.studio kapcsolat, automatikus szervercím-javítás és egyszerűsített párosítás.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -447,7 +447,12 @@ object PolicyRepository {
             ?.trim()
         if (!saved.isNullOrBlank()) {
             val normalized = normalizeServerOrigin(saved)
-            if (normalized != null) return normalized
+            val isStale = normalized != null && (
+                normalized.contains("onrender.com") ||
+                    normalized.contains("ais-dev-") ||
+                    normalized.contains("example")
+            )
+            if (normalized != null && !isStale) return normalized
         }
         return normalizeServerOrigin(BuildConfig.SERVER_HTTP_URL) ?: BuildConfig.SERVER_HTTP_URL.trimEnd('/')
     }

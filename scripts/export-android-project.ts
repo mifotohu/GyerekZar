@@ -8,8 +8,8 @@ const rawServerUrl =
   '';
 
 const serverUrl = rawServerUrl
-  ? rawServerUrl.replace('://ais-dev-', '://ais-pre-')
-  : 'https://gyerekzar.onrender.com';
+  ? rawServerUrl.replace('://ais-dev-', '://ais-pre-').replace(/\/+$/, '')
+  : 'https://gyerekzar.ai.studio';
 
 const outDir = path.resolve(process.cwd(), 'android-dist');
 fs.rmSync(outDir, { recursive: true, force: true });
