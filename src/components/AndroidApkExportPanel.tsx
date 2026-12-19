@@ -30,7 +30,7 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
   device = null,
   serverUrl: serverUrlProp,
   initialApkUrl = null,
-  latestApkVersionName = '1.6.0',
+  latestApkVersionName = '1.7.0',
   hasAppUpdate = false,
   isPublicPreview = false,
   onOpenAuth,

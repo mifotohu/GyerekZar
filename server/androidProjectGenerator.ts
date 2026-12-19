@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 7,
-  versionName: '1.6.0',
+  versionCode: 8,
+  versionName: '1.7.0',
   notes:
-    'Régebbi Android 7+ támogatás (minSdk 24), kevesebb Google Play Protect riasztás (felesleges és ön-telepítő engedélyek törölve), stabil böngészős frissítés.',
+    'Valódi teljes képernyős zárolási üzenet (képernyőzár felett is), garantált alkalmazásblokkoló fedőréteg időkorlát lejáratakor, pontosabb előtér-felismerés és élő állapotjelző.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -207,6 +207,7 @@ dependencies {
             android:exported="false"
             android:launchMode="singleTop"
             android:showOnLockScreen="true"
+            android:turnScreenOn="true"
             android:taskAffinity="" />
 
         <receiver
@@ -437,6 +438,12 @@ object PolicyRepository {
 
     @Volatile
     var lastSyncError: String? = null
+
+    @Volatile
+    var mainActivityVisible: Boolean = false
+
+    @Volatile
+    var lastOverlayError: String? = null
 
     fun normalizeServerOrigin(rawUrl: String): String? {
         val trimmed = rawUrl.trim()
@@ -810,7 +817,9 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import kotlinx.coroutines.*
 import okhttp3.*
@@ -826,6 +835,8 @@ class RemoteSyncService : Service() {
     companion object {
         const val ACTION_SYNC_NOW = "hu.gyerekzar.parental.SYNC_NOW"
         const val ACTION_TEST_WARNING = "hu.gyerekzar.parental.TEST_WARNING"
+        const val ACTION_HIDE_BLOCK_OVERLAY = "hu.gyerekzar.parental.HIDE_BLOCK_OVERLAY"
+        private const val LOCK_NOTIFICATION_ID = 3004
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -842,6 +853,10 @@ class RemoteSyncService : Service() {
     private var lastKnownForegroundPkg: String? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeWarningView: View? = null
+    private var activeBlockOverlay: View? = null
+    private var activeBlockReasonView: TextView? = null
+    private var activeBlockIsDeviceLock = false
+    private var pendingDeviceLockRunnable: Runnable? = null
     private val shownWarningsToday = mutableSetOf<String>()
     private var lastNotifiedVersionCode: Int = 0
 
@@ -868,6 +883,9 @@ class RemoteSyncService : Service() {
             }
             ACTION_TEST_WARNING -> {
                 showWarningAlert("Teszt figyelmeztetés! 1 perc maradt a napi limitből.", forceNotification = true)
+            }
+            ACTION_HIDE_BLOCK_OVERLAY -> {
+                removeBlockOverlay()
             }
         }
         return START_STICKY
@@ -948,8 +966,30 @@ class RemoteSyncService : Service() {
         val lockedNow = lockReason != null
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (lockedNow && !lastWasLocked) {
-            DeviceAdminReceiver.lockScreenNow(this)
-            triggerBlockEnforcement(lockReason!!, null)
+            val reasonText = lockReason!!
+            postLockNotification(reasonText)
+            if (!PolicyRepository.mainActivityVisible) {
+                showFullScreenBlockOverlay(reasonText, isDeviceLock = true)
+                launchLockOverlay(reasonText, null)
+            }
+            cancelPendingDeviceLock()
+            val lockTask = Runnable {
+                if (PolicyRepository.currentPolicy.isDeviceBlockedNow() != null) {
+                    DeviceAdminReceiver.lockScreenNow(this)
+                }
+            }
+            pendingDeviceLockRunnable = lockTask
+            mainHandler.postDelayed(lockTask, 2_500L)
+        } else if (lockedNow && lastWasLocked) {
+            if (pm.isInteractive && !PolicyRepository.mainActivityVisible) {
+                showFullScreenBlockOverlay(lockReason!!, isDeviceLock = true)
+            }
+        } else if (!lockedNow && lastWasLocked) {
+            cancelPendingDeviceLock()
+            cancelLockNotification()
+            if (activeBlockIsDeviceLock) {
+                removeBlockOverlay()
+            }
         }
         lastWasLocked = lockedNow
         if (!lockedNow && pm.isInteractive) {
@@ -957,6 +997,58 @@ class RemoteSyncService : Service() {
         }
         if (pm.isInteractive) {
             checkForegroundBlockNow(policy)
+        }
+    }
+
+    private fun cancelPendingDeviceLock() {
+        pendingDeviceLockRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingDeviceLockRunnable = null
+    }
+
+    private fun postLockNotification(reason: String) {
+        if (!canPostNotifications()) return
+        runCatching {
+            val channelId = "gyerekzar_warnings"
+            val nm = getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        "GyerekZár időkorlát figyelmeztetések",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        enableVibration(true)
+                    }
+                )
+            }
+            val openIntent = Intent(this, LockOverlayActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("BLOCK_REASON", reason)
+            }
+            val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getActivity(this, LOCK_NOTIFICATION_ID, openIntent, piFlags)
+            val notif = NotificationCompat.Builder(this, channelId)
+                .setContentTitle("GyerekZár — Zárolva")
+                .setContentText(reason)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(reason))
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setColor(Color.parseColor("#DC2626"))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .build()
+            nm.notify(LOCK_NOTIFICATION_ID, notif)
+        }
+    }
+
+    private fun cancelLockNotification() {
+        runCatching {
+            getSystemService(NotificationManager::class.java).cancel(LOCK_NOTIFICATION_ID)
         }
     }
 
@@ -969,7 +1061,10 @@ class RemoteSyncService : Service() {
         val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
         val totalRemaining = policy.dailyLimitMinutes - policy.usedTodayMinutes
-        if (policy.dailyLimitMinutes > 0 && totalRemaining in 1..5) {
+        if (totalRemaining > 5) {
+            shownWarningsToday.remove("\$dayKey:total:5")
+            shownWarningsToday.remove("\$dayKey:total:1")
+        } else if (policy.dailyLimitMinutes > 0 && totalRemaining in 1..5) {
             val bucket = if (totalRemaining == 1) 1 else 5
             val key = "\$dayKey:total:\$bucket"
             if (shownWarningsToday.add(key)) {
@@ -991,7 +1086,10 @@ class RemoteSyncService : Service() {
                 candidates.contains(it.packageName.lowercase().trim())
         } ?: return
         val appRemaining = rule.dailyLimitMinutes - rule.usedMinutesToday
-        if (appRemaining in 1..5) {
+        if (appRemaining > 5) {
+            shownWarningsToday.remove("\$dayKey:app:\${rule.packageName}:5")
+            shownWarningsToday.remove("\$dayKey:app:\${rule.packageName}:1")
+        } else if (appRemaining in 1..5) {
             val bucket = if (appRemaining == 1) 1 else 5
             val key = "\$dayKey:app:\${rule.packageName}:\$bucket"
             if (shownWarningsToday.add(key)) {
@@ -1106,6 +1204,7 @@ class RemoteSyncService : Service() {
 
                 wm.addView(container, params)
                 activeWarningView = container
+                PolicyRepository.lastOverlayError = null
 
                 mainHandler.postDelayed({
                     if (activeWarningView === container) {
@@ -1113,8 +1212,149 @@ class RemoteSyncService : Service() {
                         activeWarningView = null
                     }
                 }, 4_500L)
+            }.onFailure { err ->
+                PolicyRepository.lastOverlayError = err.localizedMessage ?: err.javaClass.simpleName
             }
         }
+    }
+
+    private fun showFullScreenBlockOverlay(reason: String, isDeviceLock: Boolean) {
+        if (!Settings.canDrawOverlays(this) || PolicyRepository.mainActivityVisible) return
+        mainHandler.post {
+            runCatching {
+                val existing = activeBlockOverlay
+                if (existing != null && activeBlockIsDeviceLock == isDeviceLock) {
+                    activeBlockReasonView?.text = reason
+                } else {
+                    removeBlockOverlayNow()
+
+                    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                    val density = resources.displayMetrics.density
+                    val root = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
+                        setBackgroundColor(Color.parseColor("#0F172A"))
+                        val pad = (28 * density).toInt()
+                        setPadding(pad, pad, pad, pad)
+                    }
+
+                    val badge = TextView(this).apply {
+                        text = "GYEREKZÁR"
+                        setTextColor(Color.WHITE)
+                        textSize = 12f
+                        typeface = Typeface.DEFAULT_BOLD
+                        gravity = Gravity.CENTER
+                        setPadding((14 * density).toInt(), (6 * density).toInt(), (14 * density).toInt(), (6 * density).toInt())
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#DC2626"))
+                            cornerRadius = 999f
+                        }
+                    }
+                    root.addView(badge, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (18 * density).toInt() })
+
+                    val title = TextView(this).apply {
+                        text = if (isDeviceLock) "A telefon zárolva van" else "Alkalmazás zárolva"
+                        setTextColor(Color.WHITE)
+                        textSize = 24f
+                        typeface = Typeface.DEFAULT_BOLD
+                        gravity = Gravity.CENTER
+                    }
+                    root.addView(title, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (14 * density).toInt() })
+
+                    val msgView = TextView(this).apply {
+                        text = reason
+                        setTextColor(Color.parseColor("#E2E8F0"))
+                        textSize = 18f
+                        gravity = Gravity.CENTER
+                    }
+                    root.addView(msgView, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (28 * density).toInt() })
+
+                    if (!isDeviceLock) {
+                        val homeBtn = Button(this).apply {
+                            text = "Vissza a kezdőképernyőre"
+                            setTextColor(Color.WHITE)
+                            background = GradientDrawable().apply {
+                                setColor(Color.parseColor("#1D4ED8"))
+                                cornerRadius = 12 * density
+                            }
+                            setOnClickListener {
+                                removeBlockOverlayNow()
+                                val home = Intent(Intent.ACTION_MAIN).apply {
+                                    addCategory(Intent.CATEGORY_HOME)
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                }
+                                runCatching { startActivity(home) }
+                            }
+                        }
+                        root.addView(homeBtn, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (12 * density).toInt() })
+                    }
+
+                    val pinBtn = Button(this).apply {
+                        text = "Szülői belépés (PIN)"
+                        setTextColor(Color.parseColor("#CBD5E1"))
+                        setBackgroundColor(Color.TRANSPARENT)
+                        setOnClickListener {
+                            removeBlockOverlayNow()
+                            val open = Intent(this@RemoteSyncService, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                            runCatching { startActivity(open) }
+                        }
+                    }
+                    root.addView(pinBtn, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ))
+
+                    val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WindowManager.LayoutParams.TYPE_PHONE
+                    }
+                    val params = WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        overlayType,
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                        PixelFormat.OPAQUE
+                    )
+                    wm.addView(root, params)
+                    activeBlockOverlay = root
+                    activeBlockReasonView = msgView
+                    activeBlockIsDeviceLock = isDeviceLock
+                    PolicyRepository.lastOverlayError = null
+                }
+            }.onFailure { err ->
+                PolicyRepository.lastOverlayError = err.localizedMessage ?: err.javaClass.simpleName
+            }
+        }
+    }
+
+    private fun removeBlockOverlay() {
+        mainHandler.post { removeBlockOverlayNow() }
+    }
+
+    private fun removeBlockOverlayNow() {
+        activeBlockOverlay?.let { v ->
+            runCatching { (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) }
+        }
+        activeBlockOverlay = null
+        activeBlockReasonView = null
+        activeBlockIsDeviceLock = false
     }
 
     private fun startUpdateCheckLoop() {
@@ -1178,6 +1418,10 @@ class RemoteSyncService : Service() {
     }
 
     private fun triggerBlockEnforcement(reason: String, blockedPkg: String?) {
+        val isDeviceLock = PolicyRepository.currentPolicy.isDeviceBlockedNow() != null
+        if (!PolicyRepository.mainActivityVisible) {
+            showFullScreenBlockOverlay(reason, isDeviceLock = isDeviceLock)
+        }
         val acc = AppBlockerAccessibilityService.instance
         if (acc != null) {
             acc.kickToHomeAndLock(reason, blockedPkg)
@@ -1374,16 +1618,30 @@ class RemoteSyncService : Service() {
         }
         if (lastPkg != null) {
             lastKnownForegroundPkg = lastPkg
+            return lastPkg
+        }
+        // Fallback for long single-app sessions after service restart
+        val stats = runCatching {
+            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 24 * 60 * 60_000L, end)
+        }.getOrNull().orEmpty()
+        val recentPkg = stats
+            .filter { !it.packageName.isNullOrBlank() && !PolicyRepository.isIgnoredForegroundPackage(it.packageName) }
+            .maxByOrNull { it.lastTimeUsed }
+            ?.packageName
+        if (!recentPkg.isNullOrBlank()) {
+            lastKnownForegroundPkg = recentPkg
         }
         return lastKnownForegroundPkg
     }
 
     override fun onDestroy() {
+        cancelPendingDeviceLock()
         mainHandler.removeCallbacksAndMessages(null)
         activeWarningView?.let { v ->
             runCatching { (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) }
             activeWarningView = null
         }
+        removeBlockOverlayNow()
         webSocket?.close(1000, "Service stopped")
         scope.cancel()
         super.onDestroy()
@@ -1477,6 +1735,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -1563,6 +1822,20 @@ fun checkPermissions(context: Context): PermissionSnapshot {
 }
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        PolicyRepository.mainActivityVisible = true
+        val hideSvc = Intent(this, RemoteSyncService::class.java).apply {
+            action = RemoteSyncService.ACTION_HIDE_BLOCK_OVERLAY
+        }
+        runCatching { startService(hideSvc) }
+    }
+
+    override fun onPause() {
+        PolicyRepository.mainActivityVisible = false
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PolicyRepository.load(this)
@@ -2113,6 +2386,26 @@ fun GyerekZarHomeScreen(
                     ) {
                         Text("Teszt piros figyelmeztetés megjelenítése (4,5 mp)")
                     }
+
+                    val accRunning = AppBlockerAccessibilityService.instance != null
+                    val fgNow = PolicyRepository.activeForegroundPackage ?: "még nincs észlelve"
+                    Text(
+                        if (accRunning) {
+                            "Alkalmazásfigyelő motor: Aktív · Előtér app: \$fgNow"
+                        } else {
+                            "Alkalmazásfigyelő motor: NEM fut — kapcsold ki majd újra be a Kisegítő lehetőségekben!"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (accRunning) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                    )
+                    val overlayErr = PolicyRepository.lastOverlayError
+                    if (!overlayErr.isNullOrBlank()) {
+                        Text(
+                            "Megjelenítési hiba: \$overlayErr",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
 
@@ -2224,6 +2517,17 @@ fun PermissionRowButton(
 class LockOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         renderOverlay(intent)
     }
 
