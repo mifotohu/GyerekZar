@@ -963,7 +963,7 @@ export function addAppRuleForDevice(
     category: input.category,
     status: input.status,
     dailyLimitMinutes:
-      input.status === 'limited' ? Math.max(5, Math.min(480, input.dailyLimitMinutes || 30)) : 0,
+      input.status === 'limited' ? Math.max(1, Math.min(480, input.dailyLimitMinutes || 30)) : 0,
     usedMinutesToday: 0,
   });
   appendDeviceAudit(
@@ -1086,7 +1086,25 @@ export function recordChildHeartbeat(
         };
       }
       if (minutesIncrement > 0) {
-        app.usedMinutesToday += minutesIncrement;
+        app.usedMinutesToday = Math.min(1440, app.usedMinutesToday + minutesIncrement);
+      }
+      if (app.status === 'limited' && app.usedMinutesToday >= app.dailyLimitMinutes) {
+        device.schedule.usedScreenTimeTodayMinutes = Math.min(
+          1440,
+          device.schedule.usedScreenTimeTodayMinutes + Math.max(0, minutesIncrement)
+        );
+        appendDeviceAudit(
+          device,
+          'app_blocked',
+          `${app.appName} napi időkorlátja (${app.dailyLimitMinutes} perc) lejárt.`
+        );
+        saveState(state);
+        return {
+          allowed: false,
+          blockReason: `A(z) ${app.appName} napi ${app.dailyLimitMinutes} perces limitje elfogyott.`,
+          device: cloneDevice(device),
+          snapshot: getFamilyPolicySnapshot(),
+        };
       }
     }
   }
@@ -1096,6 +1114,16 @@ export function recordChildHeartbeat(
       1440,
       device.schedule.usedScreenTimeTodayMinutes + minutesIncrement
     );
+  }
+
+  if (device.schedule.usedScreenTimeTodayMinutes >= device.schedule.dailyScreenTimeLimitMinutes) {
+    saveState(state);
+    return {
+      allowed: false,
+      blockReason: 'A napi képernyőidő-keret elfogyott.',
+      device: cloneDevice(device),
+      snapshot: getFamilyPolicySnapshot(),
+    };
   }
 
   saveState(state);

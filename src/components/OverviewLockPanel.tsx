@@ -209,12 +209,18 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
-            <div className="text-xs text-slate-500 flex items-center gap-2">
+            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
               <span>{device.deviceName}</span>
               <span aria-hidden="true">·</span>
               <span>{device.paired ? 'Összekapcsolva' : 'Nincs párosítva'}</span>
               <span aria-hidden="true">·</span>
               <span>{wsConnected ? 'Élő kapcsolat' : 'Kapcsolódás...'}</span>
+              {device.appVersionName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">v{device.appVersionName}</span>
+                </>
+              )}
             </div>
             <h2 className="text-xl font-bold text-slate-900">
               {device.remoteLock.isLocked

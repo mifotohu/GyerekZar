@@ -279,14 +279,19 @@ export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
                     <input
                       key={`${app.id}-mobile-${app.dailyLimitMinutes}`}
                       type="number"
-                      min={5}
+                      min={1}
                       max={480}
-                      step={5}
+                      step={1}
                       disabled={busyId === app.id}
                       defaultValue={app.dailyLimitMinutes || 30}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        }
+                      }}
                       onBlur={(e) => {
                         const val = Number(e.target.value);
-                        if (Number.isFinite(val) && val !== app.dailyLimitMinutes) {
+                        if (Number.isFinite(val) && val >= 1 && val !== app.dailyLimitMinutes) {
                           handleLimitChange(app.id, val);
                         }
                       }}
@@ -375,14 +380,19 @@ export const AppFilterPanel: React.FC<AppFilterPanelProps> = ({
                           <input
                             key={`${app.id}-desktop-${app.dailyLimitMinutes}`}
                             type="number"
-                            min={5}
+                            min={1}
                             max={480}
-                            step={5}
+                            step={1}
                             disabled={busyId === app.id}
                             defaultValue={app.dailyLimitMinutes || 30}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                              }
+                            }}
                             onBlur={(e) => {
                               const val = Number(e.target.value);
-                              if (Number.isFinite(val) && val !== app.dailyLimitMinutes) {
+                              if (Number.isFinite(val) && val >= 1 && val !== app.dailyLimitMinutes) {
                                 handleLimitChange(app.id, val);
                               }
                             }}

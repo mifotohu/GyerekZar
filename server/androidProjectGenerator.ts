@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 5,
-  versionName: '1.4.0',
+  versionCode: 6,
+  versionName: '1.5.0',
   notes:
-    '5 és 1 perces piros figyelmeztető sáv a képernyő tetején (4,5 mp), frissítésjelző ikon és verziószám-szinkron.',
+    'Megbízhatóbb napi limit zárolás (azonnali kiléptetés a kezdőképernyőre), pontosabb percszámlálás, javított 5/1 perces piros figyelmeztető sáv + értesítés és teszt gomb.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -177,6 +177,7 @@ dependencies {
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission
@@ -429,12 +430,30 @@ object PolicyRepository {
         }
     }
 
+    fun isIgnoredForegroundPackage(pkg: String): Boolean {
+        val lower = pkg.lowercase().trim()
+        if (lower.isEmpty()) return true
+        return lower == "android" ||
+            lower == "com.android.systemui" ||
+            lower.contains("inputmethod") ||
+            lower.contains("honeyboard") ||
+            lower.contains("swiftkey") ||
+            lower.contains("gboard") ||
+            lower.endsWith(".latinime")
+    }
+
     private fun todayDateKey(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     @Volatile
     var currentPolicy: ParentalPolicy = ParentalPolicy()
         private set
+
+    @Volatile
+    var activeForegroundPackage: String? = null
+
+    @Volatile
+    var activeForegroundUpdatedMs: Long = 0L
 
     @Volatile
     var lastSyncTimestampMs: Long = 0L
@@ -686,16 +705,55 @@ class DeviceAdminReceiver : android.app.admin.DeviceAdminReceiver() {
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 
 class AppBlockerAccessibilityService : AccessibilityService() {
 
+    companion object {
+        @Volatile
+        var instance: AppBlockerAccessibilityService? = null
+            private set
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var lastTriggerPkg: String = ""
     private var lastTriggerMs: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         PolicyRepository.load(this)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    fun kickToHomeAndLock(reason: String, blockedPkg: String?) {
+        mainHandler.post {
+            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+            val lockIntent = Intent(this, LockOverlayActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+                putExtra("BLOCK_REASON", reason)
+                if (blockedPkg != null) putExtra("BLOCKED_PACKAGE", blockedPkg)
+            }
+            mainHandler.postDelayed({
+                runCatching { startActivity(lockIntent) }
+            }, 120L)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -710,8 +768,15 @@ class AppBlockerAccessibilityService : AccessibilityService() {
 
         val eventPkg = event.packageName?.toString()?.trim().orEmpty()
         val rootPkg = runCatching { rootInActiveWindow?.packageName?.toString()?.trim() }.getOrNull().orEmpty()
-        val pkg = if (eventPkg.isNotEmpty() && eventPkg != "com.android.systemui") eventPkg else rootPkg
-        if (pkg.isEmpty()) return
+        val pkg = if (eventPkg.isNotEmpty() && !PolicyRepository.isIgnoredForegroundPackage(eventPkg)) {
+            eventPkg
+        } else {
+            rootPkg
+        }
+        if (pkg.isEmpty() || PolicyRepository.isIgnoredForegroundPackage(pkg)) return
+
+        PolicyRepository.activeForegroundPackage = pkg
+        PolicyRepository.activeForegroundUpdatedMs = System.currentTimeMillis()
 
         if (PolicyRepository.currentPolicy.deviceId.isBlank()) {
             PolicyRepository.load(this)
@@ -726,19 +791,7 @@ class AppBlockerAccessibilityService : AccessibilityService() {
         lastTriggerPkg = pkg
         lastTriggerMs = now
 
-        // Immediately kick out of blocked app (works on all Android versions)
-        performGlobalAction(GLOBAL_ACTION_HOME)
-
-        val lockIntent = Intent(this, LockOverlayActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
-            )
-            putExtra("BLOCK_REASON", blockReason)
-            putExtra("BLOCKED_PACKAGE", pkg)
-        }
-        runCatching { startActivity(lockIntent) }
+        kickToHomeAndLock(blockReason, pkg)
     }
 
     override fun onInterrupt() {
@@ -764,6 +817,7 @@ import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -775,9 +829,12 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.TextView
 import kotlinx.coroutines.*
 import okhttp3.*
@@ -792,6 +849,7 @@ import java.util.concurrent.TimeUnit
 class RemoteSyncService : Service() {
     companion object {
         const val ACTION_SYNC_NOW = "hu.gyerekzar.parental.SYNC_NOW"
+        const val ACTION_TEST_WARNING = "hu.gyerekzar.parental.TEST_WARNING"
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -807,7 +865,7 @@ class RemoteSyncService : Service() {
     private var lastWatchdogTriggerMs = 0L
     private var lastKnownForegroundPkg: String? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var activeWarningView: TextView? = null
+    private var activeWarningView: View? = null
     private val shownWarningsToday = mutableSetOf<String>()
     private var lastNotifiedVersionCode: Int = 0
 
@@ -823,11 +881,17 @@ class RemoteSyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_SYNC_NOW) {
-            scope.launch {
-                fetchPolicyOnce()
-                webSocket?.cancel()
-                connectWebSocket()
+        when (intent?.action) {
+            ACTION_SYNC_NOW -> {
+                scope.launch {
+                    fetchPolicyOnce()
+                    sendHeartbeatNow(0, detectForegroundPackage())
+                    webSocket?.cancel()
+                    connectWebSocket()
+                }
+            }
+            ACTION_TEST_WARNING -> {
+                showWarningAlert("Teszt figyelmeztetés! 1 perc maradt a napi limitből.", forceNotification = true)
             }
         }
         return START_STICKY
@@ -894,39 +958,54 @@ class RemoteSyncService : Service() {
         })
     }
 
+    private fun canPostNotifications(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
     private fun enforceLockIfNeeded(policy: ParentalPolicy) {
         val lockReason = policy.isDeviceBlockedNow()
         val lockedNow = lockReason != null
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (lockedNow && !lastWasLocked) {
             DeviceAdminReceiver.lockScreenNow(this)
-            launchLockOverlay(lockReason!!, null)
+            triggerBlockEnforcement(lockReason!!, null)
         }
         lastWasLocked = lockedNow
-        if (!lockedNow) {
+        if (!lockedNow && pm.isInteractive) {
             checkRemainingTimeWarnings(policy)
         }
-        checkForegroundBlockNow(policy)
+        if (pm.isInteractive) {
+            checkForegroundBlockNow(policy)
+        }
     }
 
     private fun checkRemainingTimeWarnings(policy: ParentalPolicy) {
-        if (policy.deviceId.isBlank() || !Settings.canDrawOverlays(this)) return
+        if (policy.deviceId.isBlank()) return
+        val canOverlay = Settings.canDrawOverlays(this)
+        val canNotify = canPostNotifications()
+        if (!canOverlay && !canNotify) return
+
         val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
         val totalRemaining = policy.dailyLimitMinutes - policy.usedTodayMinutes
-        if (totalRemaining == 5 || totalRemaining == 1) {
-            val key = "\$dayKey:total:\$totalRemaining"
+        if (policy.dailyLimitMinutes > 0 && totalRemaining in 1..5) {
+            val bucket = if (totalRemaining == 1) 1 else 5
+            val key = "\$dayKey:total:\$bucket"
             if (shownWarningsToday.add(key)) {
                 val msg = if (totalRemaining == 1) {
                     "Figyelem! 1 perc maradt a napi képernyőidőből!"
                 } else {
-                    "Figyelem! 5 perc maradt a napi képernyőidőből!"
+                    "Figyelem! \$totalRemaining perc maradt a napi képernyőidőből!"
                 }
-                showTopWarningBanner(msg)
+                showWarningAlert(msg, forceNotification = !canOverlay)
                 return
             }
         }
 
-        if (!hasUsageStatsPermission()) return
         val fgPkg = detectForegroundPackage() ?: return
         val candidates = PolicyRepository.expandPackageAliases(fgPkg.lowercase().trim())
         val rule = policy.apps.find {
@@ -935,16 +1014,54 @@ class RemoteSyncService : Service() {
                 candidates.contains(it.packageName.lowercase().trim())
         } ?: return
         val appRemaining = rule.dailyLimitMinutes - rule.usedMinutesToday
-        if (appRemaining == 5 || appRemaining == 1) {
-            val key = "\$dayKey:app:\${rule.packageName}:\$appRemaining"
+        if (appRemaining in 1..5) {
+            val bucket = if (appRemaining == 1) 1 else 5
+            val key = "\$dayKey:app:\${rule.packageName}:\$bucket"
             if (shownWarningsToday.add(key)) {
                 val msg = if (appRemaining == 1) {
                     "Figyelem! 1 perc maradt: \${rule.appName}"
                 } else {
-                    "Figyelem! 5 perc maradt: \${rule.appName}"
+                    "Figyelem! \$appRemaining perc maradt: \${rule.appName}"
                 }
-                showTopWarningBanner(msg)
+                showWarningAlert(msg, forceNotification = !canOverlay)
             }
+        }
+    }
+
+    private fun showWarningAlert(message: String, @Suppress("UNUSED_PARAMETER") forceNotification: Boolean = false) {
+        if (Settings.canDrawOverlays(this)) {
+            showTopWarningBanner(message)
+        }
+        if (canPostNotifications()) {
+            // Also post a heads-up notification so strict OEM skins never swallow the warning
+            postWarningNotification(message)
+        }
+    }
+
+    private fun postWarningNotification(message: String) {
+        runCatching {
+            val channelId = "gyerekzar_warnings"
+            val nm = getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        "GyerekZár időkorlát figyelmeztetések",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        enableVibration(true)
+                    }
+                )
+            }
+            val notif = Notification.Builder(this, channelId)
+                .setContentTitle("GyerekZár figyelmeztetés")
+                .setContentText(message)
+                .setStyle(Notification.BigTextStyle().bigText(message))
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setColor(Color.parseColor("#DC2626"))
+                .setAutoCancel(true)
+                .build()
+            nm.notify(3003, notif)
         }
     }
 
@@ -959,6 +1076,14 @@ class RemoteSyncService : Service() {
                 }
 
                 val density = resources.displayMetrics.density
+                val container = FrameLayout(this).apply {
+                    setPadding(
+                        (16 * density).toInt(),
+                        (12 * density).toInt(),
+                        (16 * density).toInt(),
+                        (4 * density).toInt()
+                    )
+                }
                 val tv = TextView(this).apply {
                     text = message
                     setTextColor(Color.WHITE)
@@ -974,6 +1099,13 @@ class RemoteSyncService : Service() {
                     }
                     elevation = 12 * density
                 }
+                container.addView(
+                    tv,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT
+                    )
+                )
 
                 val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -987,20 +1119,19 @@ class RemoteSyncService : Service() {
                     overlayType,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                    y = (36 * density).toInt()
-                    horizontalMargin = 0.04f
+                    y = 0
                 }
 
-                wm.addView(tv, params)
-                activeWarningView = tv
+                wm.addView(container, params)
+                activeWarningView = container
 
                 mainHandler.postDelayed({
-                    if (activeWarningView === tv) {
-                        runCatching { wm.removeView(tv) }
+                    if (activeWarningView === container) {
+                        runCatching { wm.removeView(container) }
                         activeWarningView = null
                     }
                 }, 4_500L)
@@ -1058,14 +1189,22 @@ class RemoteSyncService : Service() {
     }
 
     private fun checkForegroundBlockNow(policy: ParentalPolicy) {
-        if (!hasUsageStatsPermission() || !Settings.canDrawOverlays(this)) return
         val fgPkg = detectForegroundPackage() ?: return
         val reason = policy.isPackageBlocked(fgPkg) ?: return
         val now = System.currentTimeMillis()
-        if (now - lastWatchdogTriggerMs > 1500L) {
+        if (now - lastWatchdogTriggerMs > 1_200L) {
             lastWatchdogTriggerMs = now
-            launchLockOverlay(reason, fgPkg)
+            triggerBlockEnforcement(reason, fgPkg)
         }
+    }
+
+    private fun triggerBlockEnforcement(reason: String, blockedPkg: String?) {
+        val acc = AppBlockerAccessibilityService.instance
+        if (acc != null) {
+            acc.kickToHomeAndLock(reason, blockedPkg)
+            return
+        }
+        launchLockOverlay(reason, blockedPkg)
     }
 
     private fun launchLockOverlay(reason: String, blockedPkg: String?) {
@@ -1116,61 +1255,98 @@ class RemoteSyncService : Service() {
     private fun startForegroundWatchdogLoop() {
         scope.launch {
             while (isActive) {
-                checkForegroundBlockNow(PolicyRepository.currentPolicy)
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                if (pm.isInteractive) {
+                    val policy = PolicyRepository.currentPolicy
+                    checkRemainingTimeWarnings(policy)
+                    checkForegroundBlockNow(policy)
+                }
                 delay(1_200)
             }
         }
     }
 
-    private fun startUsageTickLoop() {
-        scope.launch {
-            while (isActive) {
-                delay(60_000)
-                val code = PolicyRepository.getPairingCode(this@RemoteSyncService)
-                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                if (!code.isNullOrBlank() && pm.isInteractive) {
-                    val fgPkg = if (hasUsageStatsPermission()) detectForegroundPackage() else null
-                    val baseUrl = PolicyRepository.getServerHttpUrl(this@RemoteSyncService)
-                    val json = JSONObject().apply {
-                        put("pairingCode", code)
-                        put("minutes", 1)
-                        put("appVersionCode", BuildConfig.VERSION_CODE)
-                        put("appVersionName", BuildConfig.VERSION_NAME)
-                        if (fgPkg != null) put("packageName", fgPkg)
-                    }
-                    val syncOk = runCatching {
-                        val req = Request.Builder()
-                            .url("\$baseUrl/api/device/tick")
-                            .post(json.toString().toRequestBody("application/json".toMediaType()))
-                            .build()
-                        client.newCall(req).execute().use { resp ->
-                            val body = resp.body?.string()
-                            if (resp.isSuccessful && body != null && body.trimStart().startsWith("{")) {
-                                val root = JSONObject(body)
-                                val dev = root.optJSONObject("device")
-                                if (dev != null) {
-                                    val updated = PolicyRepository.updateFromDeviceJson(
-                                        this@RemoteSyncService,
-                                        dev.toString()
-                                    )
-                                    enforceLockIfNeeded(updated)
-                                    true
-                                } else {
-                                    false
-                                }
-                            } else {
-                                false
+    private fun sendHeartbeatNow(minutes: Int, fgPkg: String?): Boolean {
+        val code = PolicyRepository.getPairingCode(this@RemoteSyncService)?.trim().orEmpty()
+        if (code.isBlank()) return false
+        val baseUrl = PolicyRepository.getServerHttpUrl(this@RemoteSyncService)
+        val json = JSONObject().apply {
+            put("pairingCode", code)
+            put("minutes", minutes)
+            put("appVersionCode", BuildConfig.VERSION_CODE)
+            put("appVersionName", BuildConfig.VERSION_NAME)
+            if (!fgPkg.isNullOrBlank()) put("packageName", fgPkg)
+        }
+        return runCatching {
+            val req = Request.Builder()
+                .url("\$baseUrl/api/device/tick")
+                .post(json.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()
+                if (resp.isSuccessful && body != null && body.trimStart().startsWith("{")) {
+                    val root = JSONObject(body)
+                    val dev = root.optJSONObject("device")
+                    if (dev != null) {
+                        val updated = PolicyRepository.updateFromDeviceJson(
+                            this@RemoteSyncService,
+                            dev.toString()
+                        )
+                        enforceLockIfNeeded(updated)
+                        val allowed = root.optBoolean("allowed", true)
+                        val blockReason = root.optString("blockReason", "").trim()
+                        if (!allowed && blockReason.isNotEmpty() && !fgPkg.isNullOrBlank()) {
+                            if (updated.isPackageBlocked(fgPkg) != null || updated.isDeviceBlockedNow() != null) {
+                                triggerBlockEnforcement(blockReason, fgPkg)
                             }
                         }
-                    }.getOrDefault(false)
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+        }.getOrDefault(false)
+    }
 
-                    if (!syncOk) {
-                        val offlineUpdated = PolicyRepository.incrementLocalUsageOffline(
+    private fun startUsageTickLoop() {
+        scope.launch {
+            var lastElapsedMs = SystemClock.elapsedRealtime()
+            var accumulatedMs = 0L
+            // Send an initial 0-minute heartbeat so parent immediately sees the APK version
+            sendHeartbeatNow(0, detectForegroundPackage())
+            while (isActive) {
+                delay(15_000)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val delta = (nowElapsed - lastElapsedMs).coerceIn(0L, 120_000L)
+                lastElapsedMs = nowElapsed
+
+                val code = PolicyRepository.getPairingCode(this@RemoteSyncService)
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                if (code.isNullOrBlank() || !pm.isInteractive) {
+                    continue
+                }
+
+                accumulatedMs += delta
+                if (accumulatedMs < 60_000L) {
+                    continue
+                }
+                val wholeMinutes = (accumulatedMs / 60_000L).toInt().coerceIn(1, 5)
+                accumulatedMs %= 60_000L
+
+                val fgPkg = detectForegroundPackage()
+                val syncOk = sendHeartbeatNow(wholeMinutes, fgPkg)
+                if (!syncOk) {
+                    var offlineUpdated = PolicyRepository.currentPolicy
+                    repeat(wholeMinutes) {
+                        offlineUpdated = PolicyRepository.incrementLocalUsageOffline(
                             this@RemoteSyncService,
                             fgPkg
                         )
-                        enforceLockIfNeeded(offlineUpdated)
                     }
+                    enforceLockIfNeeded(offlineUpdated)
                 }
             }
         }
@@ -1188,9 +1364,17 @@ class RemoteSyncService : Service() {
     }
 
     private fun detectForegroundPackage(): String? {
+        val accPkg = PolicyRepository.activeForegroundPackage
+        if (!accPkg.isNullOrBlank() && !PolicyRepository.isIgnoredForegroundPackage(accPkg)) {
+            lastKnownForegroundPkg = accPkg
+            return accPkg
+        }
+        if (!hasUsageStatsPermission()) {
+            return lastKnownForegroundPkg
+        }
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val end = System.currentTimeMillis()
-        val begin = end - 60_000L
+        val begin = end - 15 * 60_000L
         val events = usm.queryEvents(begin, end) ?: return lastKnownForegroundPkg
         val event = UsageEvents.Event()
         var lastPkg: String? = null
@@ -1204,8 +1388,9 @@ class RemoteSyncService : Service() {
                 @Suppress("DEPRECATION")
                 event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
             }
-            if (isResumed && !event.packageName.isNullOrBlank()) {
-                lastPkg = event.packageName
+            val pkg = event.packageName
+            if (isResumed && !pkg.isNullOrBlank() && !PolicyRepository.isIgnoredForegroundPackage(pkg)) {
+                lastPkg = pkg
             }
         }
         if (lastPkg != null) {
@@ -1306,6 +1491,7 @@ import android.app.AppOpsManager
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -1313,7 +1499,9 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -1348,7 +1536,8 @@ data class PermissionSnapshot(
     val accessibilityOk: Boolean = false,
     val adminOk: Boolean = false,
     val usageOk: Boolean = false,
-    val batteryOk: Boolean = false
+    val batteryOk: Boolean = false,
+    val notificationOk: Boolean = true
 )
 
 fun checkPermissions(context: Context): PermissionSnapshot {
@@ -1381,12 +1570,19 @@ fun checkPermissions(context: Context): PermissionSnapshot {
     val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     val batteryOk = pm.isIgnoringBatteryOptimizations(context.packageName)
 
+    val notificationOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+
     return PermissionSnapshot(
         overlayOk = overlayOk,
         accessibilityOk = accessibilityOk,
         adminOk = adminOk,
         usageOk = usageOk,
-        batteryOk = batteryOk
+        batteryOk = batteryOk,
+        notificationOk = notificationOk
     )
 }
 
@@ -2000,6 +2196,38 @@ fun GyerekZarHomeScreen(
                         subtitle = "Hogy a telefon ne állítsa le a háttérben.",
                         onClick = onRequestBatteryUnrestricted
                     )
+
+                    val notifLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.RequestPermission()
+                    ) {
+                        perms = checkPermissions(context)
+                    }
+                    PermissionRowButton(
+                        title = "6. Értesítések (figyelmeztetésekhez)",
+                        ok = perms.notificationOk,
+                        subtitle = "Android 13+ készüléken az 5/1 perces figyelmeztetéshez és frissítésjelzéshez.",
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            val svc = Intent(context, RemoteSyncService::class.java).apply {
+                                action = RemoteSyncService.ACTION_TEST_WARNING
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                context.startForegroundService(svc)
+                            } else {
+                                context.startService(svc)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Teszt piros figyelmeztetés megjelenítése (4,5 mp)")
+                    }
                 }
             }
 
