@@ -259,9 +259,10 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
 
         {isPrivateDevHost && (
           <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900 leading-relaxed">
-            <span className="font-semibold">Fontos:</span> Jelenleg a privát előnézeti címet látja.
-            Erről a gyerek telefonja nem tud csatlakozni — a valódi összekapcsoláshoz a publikus
-            megosztott linket használja!
+            <span className="font-semibold">Fontos:</span> Ez a szerkesztői előnézeti cím bejelentkezést
+            kér, ezért a gyerek telefonja innen még nem tud csatlakozni. Előbb tegye közzé az appot
+            a jobb felső <strong>Publish</strong> gombbal, majd a publikus linket írja be a gyerek
+            appjában a <strong>Szervercím módosítása</strong> mezőbe.
           </div>
         )}
 
@@ -271,22 +272,31 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
               <span className="text-xs font-medium text-slate-500">
                 Kapcsolódási cím (a gyerek appban: Szervercím módosítása)
               </span>
-              <button
-                type="button"
-                onClick={() => copyText('server', serverUrl)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 shrink-0"
-              >
-                {copiedKey === 'server' ? (
-                  <Check className="w-3.5 h-3.5" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                {copiedKey === 'server' ? 'Másolva' : 'Másolás'}
-              </button>
+              {!isPrivateDevHost && (
+                <button
+                  type="button"
+                  onClick={() => copyText('server', serverUrl)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 shrink-0"
+                >
+                  {copiedKey === 'server' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'server' ? 'Másolva' : 'Másolás'}
+                </button>
+              )}
             </div>
-            <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 break-all">
-              {serverUrl}
-            </div>
+            {isPrivateDevHost ? (
+              <div className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 leading-relaxed">
+                A <strong>Publish</strong> gomb megnyomása után itt jelenik meg a másolható
+                nyilvános cím.
+              </div>
+            ) : (
+              <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 break-all">
+                {serverUrl}
+              </div>
+            )}
           </div>
 
           {device ? (

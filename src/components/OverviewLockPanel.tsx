@@ -131,6 +131,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
   };
 
   const cleanServerUrl = serverUrl.replace(/\/+$/, '');
+  const isPrivateDevHost = cleanServerUrl.includes('ais-dev-');
 
   return (
     <div className="space-y-6">
@@ -143,8 +144,9 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
                 Kapcsolja össze {device.childName} telefonját
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Ez a telefon még nincs összekapcsolva. Nyissa meg rajta a GyerekZár appot, és adja
-                meg a lenti 6 jegyű kódot (ha kell, a kapcsolódási címet is).
+                {isPrivateDevHost
+                  ? 'Előbb tegye közzé az appot a jobb felső Publish gombbal, majd nyissa meg a publikus címet, és ott végezze el a párosítást.'
+                  : 'Ez a telefon még nincs összekapcsolva. Nyissa meg rajta a GyerekZár appot, és adja meg a lenti 6 jegyű kódot (ha kell, a kapcsolódási címet is).'}
               </p>
             </div>
             <button
@@ -177,18 +179,27 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Kapcsolódási cím (szervercím)</span>
-                <button
-                  type="button"
-                  onClick={() => copyValue('url', cleanServerUrl)}
-                  className="inline-flex items-center gap-1 text-blue-700 font-medium hover:underline"
-                >
-                  {copiedKey === 'url' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copiedKey === 'url' ? 'Másolva' : 'Másolás'}
-                </button>
+                {!isPrivateDevHost && (
+                  <button
+                    type="button"
+                    onClick={() => copyValue('url', cleanServerUrl)}
+                    className="inline-flex items-center gap-1 text-blue-700 font-medium hover:underline"
+                  >
+                    {copiedKey === 'url' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedKey === 'url' ? 'Másolva' : 'Másolás'}
+                  </button>
+                )}
               </div>
-              <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 break-all">
-                {cleanServerUrl}
-              </div>
+              {isPrivateDevHost ? (
+                <div className="px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 leading-relaxed">
+                  Még nem publikus. A <strong>Publish</strong> gomb megnyomása után itt a működő
+                  nyilvános cím jelenik meg.
+                </div>
+              ) : (
+                <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-800 break-all">
+                  {cleanServerUrl}
+                </div>
+              )}
             </div>
           </div>
         </section>

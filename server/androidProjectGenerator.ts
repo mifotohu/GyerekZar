@@ -423,12 +423,33 @@ object PolicyRepository {
     @Volatile
     var lastSyncError: String? = null
 
+    fun normalizeServerOrigin(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return null
+        val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        return runCatching {
+            val uri = java.net.URI(withScheme)
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            val host = uri.host ?: return null
+            val portPart = if (uri.port != -1) ":\${uri.port}" else ""
+            "$scheme://$host$portPart"
+        }.getOrNull()
+    }
+
     fun getServerHttpUrl(context: Context): String {
         val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_SERVER_URL, null)
             ?.trim()
-            ?.trimEnd('/')
-        return if (!saved.isNullOrBlank()) saved else BuildConfig.SERVER_HTTP_URL.trimEnd('/')
+        if (!saved.isNullOrBlank()) {
+            val normalized = normalizeServerOrigin(saved)
+            if (normalized != null) return normalized
+        }
+        return normalizeServerOrigin(BuildConfig.SERVER_HTTP_URL) ?: BuildConfig.SERVER_HTTP_URL.trimEnd('/')
     }
 
     fun getServerWsUrl(context: Context): String {
@@ -441,7 +462,7 @@ object PolicyRepository {
     }
 
     fun setServerHttpUrl(context: Context, rawUrl: String) {
-        val clean = rawUrl.trim().trimEnd('/')
+        val clean = normalizeServerOrigin(rawUrl) ?: rawUrl.trim().trimEnd('/')
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SERVER_URL, clean)
@@ -742,6 +763,8 @@ class RemoteSyncService : Service() {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var wsGeneration: Int = 0
     private var lastWasLocked = false
     private var lastWatchdogTriggerMs = 0L
     private var lastKnownForegroundPkg: String? = null
@@ -794,11 +817,14 @@ class RemoteSyncService : Service() {
         if (code.length != 6) {
             return
         }
+        val myGen = ++wsGeneration
+        webSocket?.cancel()
         val baseWsUrl = PolicyRepository.getServerWsUrl(this)
         val wsUrl = "\$baseWsUrl?pairingCode=\$code"
         val request = Request.Builder().url(wsUrl).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(ws: WebSocket, text: String) {
+                if (myGen != wsGeneration) return
                 runCatching {
                     val envelope = JSONObject(text)
                     val payload = envelope.optJSONObject("payload") ?: return
@@ -811,10 +837,15 @@ class RemoteSyncService : Service() {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (myGen != wsGeneration) return
+                val codeHttp = response?.code ?: 0
                 PolicyRepository.lastSyncError = t.localizedMessage ?: "WebSocket hiba"
+                val waitMs = if (codeHttp == 401 || codeHttp == 404) 15_000L else 5_000L
                 scope.launch {
-                    delay(5000)
-                    connectWebSocket()
+                    delay(waitMs)
+                    if (myGen == wsGeneration) {
+                        connectWebSocket()
+                    }
                 }
             }
         })
@@ -1248,7 +1279,11 @@ fun GyerekZarHomeScreen(
     var isUnlocked by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf(PolicyRepository.getPairingCode(context) ?: "") }
     var serverUrl by remember { mutableStateOf(PolicyRepository.getServerHttpUrl(context)) }
-    var showServerEdit by remember { mutableStateOf(false) }
+    var showServerEdit by remember {
+        mutableStateOf(
+            serverUrl.contains("ais-dev-") || serverUrl.contains("onrender.com") || serverUrl.contains("example")
+        )
+    }
     var pinInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
@@ -1434,14 +1469,20 @@ fun GyerekZarHomeScreen(
     }
 
     suspend fun performPairAndSync(code: String, url: String) {
-        val cleanCode = code.trim()
-        val cleanUrl = url.trim().trimEnd('/')
+        val cleanCode = code.filter { it.isDigit() }
+        val normalizedOrigin = PolicyRepository.normalizeServerOrigin(url)
         if (cleanCode.length != 6) {
             errorMsg = "A párosító kódnak pontosan 6 számjegyből kell állnia."
             return
         }
-        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
-            errorMsg = "Érvénytelen szervercím (https://...-val kezdődjön)."
+        if (normalizedOrigin == null) {
+            showServerEdit = true
+            errorMsg = "Érvénytelen szervercím. Másold be a szülői oldal teljes publikus https:// címét!"
+            return
+        }
+        if (normalizedOrigin.contains("ais-dev-")) {
+            showServerEdit = true
+            errorMsg = "Ez a privát előnézeti cím (ais-dev-...), erről a telefon nem tud kapcsolódni. Előbb tedd közzé (Publish) a szülői oldalt, és annak a publikus címét írd be!"
             return
         }
 
@@ -1451,21 +1492,31 @@ fun GyerekZarHomeScreen(
 
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                PolicyRepository.setServerHttpUrl(context, cleanUrl)
                 val bodyJson = JSONObject().apply {
                     put("pairingCode", cleanCode)
                     put("deviceModel", Build.MODEL ?: "Android telefon")
                 }
                 val req = Request.Builder()
-                    .url("\$cleanUrl/api/device/pair")
+                    .url("\$normalizedOrigin/api/device/pair")
                     .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     val finalUrl = resp.request.url.toString()
-                    if (finalUrl.contains("accounts.google.com") || raw.trimStart().startsWith("<!", ignoreCase = true) || raw.trimStart().startsWith("<html", ignoreCase = true)) {
+                    if (
+                        finalUrl.contains("accounts.google.com") ||
+                        finalUrl.contains("__cookie_check") ||
+                        finalUrl.contains("ais-dev-") ||
+                        raw.trimStart().startsWith("<!", ignoreCase = true) ||
+                        raw.trimStart().startsWith("<html", ignoreCase = true)
+                    ) {
                         throw IllegalStateException(
-                            "A megadott szervercím nem nyilvános (bejelentkezést kér). Másold be a szülői oldal publikus linkjét!"
+                            "A megadott szervercím nem nyilvános (bejelentkezést kér). Tedd közzé (Publish) a szülői oldalt, és másold be a publikus linkjét!"
+                        )
+                    }
+                    if (resp.code == 404 && !raw.trimStart().startsWith("{")) {
+                        throw IllegalStateException(
+                            "A szerver nem található ezen a címen (HTTP 404). Ellenőrizd a szervercímet, és hogy közzé van-e téve (Publish) a szülői oldal!"
                         )
                     }
                     if (!resp.isSuccessful) {
@@ -1481,6 +1532,7 @@ fun GyerekZarHomeScreen(
                     }
                     val devObj = JSONObject(raw).optJSONObject("device")
                         ?: throw IllegalStateException("Hiányzó készülékadat a szerver válaszából.")
+                    PolicyRepository.setServerHttpUrl(context, normalizedOrigin)
                     PolicyRepository.setPairingCode(context, cleanCode)
                     PolicyRepository.updateFromDeviceJson(context, devObj.toString())
                 }
@@ -1489,6 +1541,7 @@ fun GyerekZarHomeScreen(
 
         busy = false
         result.onSuccess { synced ->
+            serverUrl = normalizedOrigin
             policyState = synced
             lastSyncMs = PolicyRepository.lastSyncTimestampMs
             val blockedCount = synced.apps.count { it.status == "blocked" }
@@ -1503,6 +1556,7 @@ fun GyerekZarHomeScreen(
             }
         }.onFailure { err ->
             statusMsg = null
+            showServerEdit = true
             errorMsg = when (err) {
                 is java.net.UnknownHostException -> "Nincs internetkapcsolat vagy hibás a szervercím."
                 is java.net.SocketTimeoutException -> "A szerver nem válaszolt időben. Próbáld újra néhány másodperc múlva!"

@@ -255,7 +255,8 @@ app.get('/api/device/state', requireParentAuth, (_req: Request, res: Response) =
 
 app.get('/api/device/single', (req: Request, res: Response) => {
   const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId : undefined;
-  const pairingCode = typeof req.query.pairingCode === 'string' ? req.query.pairingCode : undefined;
+  const pairingCode =
+    req.query.pairingCode !== undefined ? String(req.query.pairingCode) : undefined;
   const device = findDevice(deviceId, pairingCode);
   if (!device) {
     res.status(404).json({ error: 'Készülék nem található.' });
@@ -265,7 +266,10 @@ app.get('/api/device/single', (req: Request, res: Response) => {
 });
 
 app.post('/api/device/pair', (req: Request, res: Response) => {
-  const pairingCode = typeof req.body?.pairingCode === 'string' ? req.body.pairingCode : '';
+  const pairingCode =
+    typeof req.body?.pairingCode === 'string' || typeof req.body?.pairingCode === 'number'
+      ? String(req.body.pairingCode)
+      : '';
   const deviceModel = typeof req.body?.deviceModel === 'string' ? req.body.deviceModel : undefined;
   const result = pairChildDeviceByCode(pairingCode, deviceModel);
   if (!result.ok) {
@@ -285,7 +289,10 @@ app.post('/api/device/pair', (req: Request, res: Response) => {
 
 app.post('/api/device/tick', (req: Request, res: Response) => {
   const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : undefined;
-  const pairingCode = typeof req.body?.pairingCode === 'string' ? req.body.pairingCode : undefined;
+  const pairingCode =
+    typeof req.body?.pairingCode === 'string' || typeof req.body?.pairingCode === 'number'
+      ? String(req.body.pairingCode)
+      : undefined;
   const minutes =
     typeof req.body?.minutes === 'number' && Number.isFinite(req.body.minutes)
       ? Math.max(0, Math.min(30, Math.round(req.body.minutes)))
@@ -312,7 +319,10 @@ app.post('/api/device/tick', (req: Request, res: Response) => {
 
 app.post('/api/device/child-unlock', (req: Request, res: Response) => {
   const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
-  const pairingCode = typeof req.body?.pairingCode === 'string' ? req.body.pairingCode : '';
+  const pairingCode =
+    typeof req.body?.pairingCode === 'string' || typeof req.body?.pairingCode === 'number'
+      ? String(req.body.pairingCode)
+      : '';
   const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
   if (!verifyParentPin(pin)) {
     res.status(401).json({ error: 'Hibás szülői PIN-kód.' });
@@ -539,7 +549,11 @@ async function startServer(): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('/{*splat}', (_req: Request, res: Response) => {
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'A kért API végpont nem található.' });
+        return;
+      }
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);

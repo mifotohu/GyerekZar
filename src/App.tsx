@@ -402,9 +402,11 @@ export default function App() {
           )}
 
           {isPrivateDevHost && activeTab !== 'apk' && (
-            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs sm:text-sm text-amber-900">
-              <span className="font-semibold">Privát előnézeti cím:</span> Erről a linkről a gyerek
-              telefonja nem tud csatlakozni — a párosításhoz használja a publikus megosztott linket.
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs sm:text-sm text-amber-900 leading-relaxed">
+              <span className="font-semibold">A gyerek telefonja innen még nem tud csatlakozni:</span>{' '}
+              ez a szerkesztői előnézet bejelentkezést kér. A jobb felső <strong>Publish</strong>{' '}
+              gombbal tegye közzé az appot, majd a megnyitott publikus címen végezze el az
+              összekapcsolást.
             </div>
           )}
 
