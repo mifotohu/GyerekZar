@@ -30,7 +30,7 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
   device = null,
   serverUrl: serverUrlProp,
   initialApkUrl = null,
-  latestApkVersionName = '1.4.0',
+  latestApkVersionName = '1.6.0',
   hasAppUpdate = false,
   isPublicPreview = false,
   onOpenAuth,
@@ -110,10 +110,12 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
               <div className="font-semibold">
                 Új GyerekZár verzió érhető el (v{latestApkVersionName})
               </div>
-              <p className="text-xs text-amber-900">
+              <p className="text-xs text-amber-900 leading-relaxed">
                 A gyerek telefonján régebbi verzió fut. Nyissa meg rajta a GyerekZár appot, és
-                koppintson a <strong>Frissítés letöltése és telepítése</strong> gombra (vagy töltse
-                le itt az új APK-t — törlés nélkül felültelepül).
+                koppintson a <strong>Frissítés letöltése böngészőben</strong> gombra (vagy töltse
+                le itt az új APK-t). Ha frissítéskor <em>csomagütközést</em> ír a telefon, egyszer
+                törölje a régi appot (előtte kapcsolja ki az Eszközadminisztrátor jogot), majd
+                telepítse az újat.
               </p>
             </div>
           </div>
@@ -193,8 +195,10 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
           </h2>
           <p className="text-sm text-slate-600 leading-relaxed">
             Töltse le és telepítse a <span className="font-medium text-slate-900">gyerekzar.apk</span>{' '}
-            fájlt a gyerek Android telefonjára. Ha a telefon biztonsági üzenetet mutat, engedélyezze
-            a telepítést ebből a forrásból.
+            fájlt a gyerek Android telefonjára (Android 7.0+). Ha a Google Play Protect biztonsági
+            üzenetet mutat, koppintson a{' '}
+            <span className="font-medium text-slate-900">További részletek</span> →{' '}
+            <span className="font-medium text-slate-900">Telepítés mindenképp</span> opcióra.
           </p>
         </div>
 

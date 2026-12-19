@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 6,
-  versionName: '1.5.0',
+  versionCode: 7,
+  versionName: '1.6.0',
   notes:
-    'Megbízhatóbb napi limit zárolás (azonnali kiléptetés a kezdőképernyőre), pontosabb percszámlálás, javított 5/1 perces piros figyelmeztető sáv + értesítés és teszt gomb.',
+    'Régebbi Android 7+ támogatás (minSdk 24), kevesebb Google Play Protect riasztás (felesleges és ön-telepítő engedélyek törölve), stabil böngészős frissítés.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -84,7 +84,7 @@ android {
 
     defaultConfig {
         applicationId = "hu.gyerekzar.parental"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
         versionCode = ${ANDROID_APK_VERSION.versionCode}
         versionName = "${ANDROID_APK_VERSION.versionName}"
@@ -179,13 +179,9 @@ dependencies {
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
-    <uses-permission
-        android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:allowBackup="false"
@@ -250,28 +246,8 @@ dependencies {
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
-
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="hu.gyerekzar.parental.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_provider_paths" />
-        </provider>
     </application>
 </manifest>
-`,
-    },
-    {
-      path: 'app/src/main/res/xml/file_provider_paths.xml',
-      language: 'xml',
-      description: 'FileProvider útvonal az appon belüli APK frissítéshez',
-      content: `<?xml version="1.0" encoding="utf-8"?>
-<paths>
-    <cache-path name="apk_updates" path="updates/" />
-</paths>
 `,
     },
     {
@@ -807,11 +783,11 @@ class AppBlockerAccessibilityService : AccessibilityService() {
       content: `package hu.gyerekzar.parental
 
 import android.app.AppOpsManager
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import androidx.core.app.NotificationCompat
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
@@ -907,10 +883,11 @@ class RemoteSyncService : Service() {
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
-        val notification = Notification.Builder(this, channelId)
+        val notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("GyerekZár aktív")
             .setContentText("Szülői felügyelet és szűrés fut.")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -1053,12 +1030,13 @@ class RemoteSyncService : Service() {
                     }
                 )
             }
-            val notif = Notification.Builder(this, channelId)
+            val notif = NotificationCompat.Builder(this, channelId)
                 .setContentTitle("GyerekZár figyelmeztetés")
                 .setContentText(message)
-                .setStyle(Notification.BigTextStyle().bigText(message))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setColor(Color.parseColor("#DC2626"))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .build()
             nm.notify(3003, notif)
@@ -1178,11 +1156,12 @@ class RemoteSyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
         val pi = PendingIntent.getActivity(this, 2002, openIntent, piFlags)
-        val notif = Notification.Builder(this, channelId)
+        val notif = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Új GyerekZár verzió: v\$remoteName")
             .setContentText("Nyisd meg a GyerekZár appot a frissítéshez.")
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentIntent(pi)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .build()
         nm.notify(2002, notif)
@@ -1512,7 +1491,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -1524,8 +1502,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1691,112 +1667,26 @@ fun GyerekZarHomeScreen(
     var perms by remember { mutableStateOf(checkPermissions(context)) }
 
     var checkingUpdate by remember { mutableStateOf(false) }
-    var updatingApp by remember { mutableStateOf(false) }
-    var updateProgress by remember { mutableStateOf<Int?>(null) }
     var remoteVersionCode by remember { mutableStateOf<Int?>(null) }
     var remoteVersionName by remember { mutableStateOf<String?>(null) }
     var remoteApkUrl by remember { mutableStateOf<String?>(null) }
     var updateNotes by remember { mutableStateOf<String?>(null) }
     var updateStatusMsg by remember { mutableStateOf<String?>(null) }
-    var pendingAutoDownloadUrl by remember { mutableStateOf<String?>(null) }
-    val downloadClient = remember {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(90, TimeUnit.SECONDS)
-            .build()
-    }
 
-    fun launchApkInstaller(apkFile: File) {
-        val apkUri = FileProvider.getUriForFile(
-            context,
-            "hu.gyerekzar.parental.fileprovider",
-            apkFile
-        )
-        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(apkUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(installIntent)
-    }
-
-    suspend fun downloadAndInstallApk(apkUrl: String) {
+    fun openApkInBrowser(apkUrl: String) {
         val cleanApkUrl = apkUrl.trim()
         if (!cleanApkUrl.startsWith("http://") && !cleanApkUrl.startsWith("https://")) {
             updateStatusMsg = "Nincs érvényes APK letöltési link beállítva a szerveren."
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-            pendingAutoDownloadUrl = cleanApkUrl
-            updateStatusMsg = "Engedélyezd a 'Telepítés ebből a forrásból' kapcsolót, utána automatikusan elindul a frissítés."
-            val permIntent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:\${context.packageName}")
-            )
-            context.startActivity(permIntent)
-            return
-        }
-
-        updatingApp = true
-        updateProgress = 0
-        updateStatusMsg = "Frissítés letöltése folyamatban..."
-
-        val downloadResult = withContext(Dispatchers.IO) {
-            runCatching {
-                val updateDir = File(context.cacheDir, "updates").apply { mkdirs() }
-                val outFile = File(updateDir, "gyerekzar-update.apk")
-                val req = Request.Builder().url(cleanApkUrl).get().build()
-                downloadClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("Letöltési hiba (HTTP \${resp.code})")
-                    }
-                    val contentType = resp.header("Content-Type").orEmpty().lowercase()
-                    if (contentType.contains("text/html")) {
-                        throw IllegalStateException("A tárhely védelmi oldalt adott vissza. Koppints a 'Letöltés böngészőben' gombra!")
-                    }
-                    val body = resp.body ?: throw IllegalStateException("Üres válasz a letöltési linkről.")
-                    val total = body.contentLength()
-                    body.byteStream().use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            val buf = ByteArray(16 * 1024)
-                            var copied = 0L
-                            var lastPct = -1
-                            while (true) {
-                                val read = input.read(buf)
-                                if (read == -1) break
-                                output.write(buf, 0, read)
-                                copied += read
-                                if (total > 0L) {
-                                    val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
-                                    if (pct != lastPct) {
-                                        lastPct = pct
-                                        withContext(Dispatchers.Main) { updateProgress = pct }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (outFile.length() < 100_000L) {
-                    throw IllegalStateException("A letöltött fájl túl kicsi vagy nem érvényes APK.")
-                }
-                val header = ByteArray(2)
-                outFile.inputStream().use { it.read(header) }
-                if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
-                    throw IllegalStateException("A letöltött fájl nem érvényes APK csomag (használd a 'Letöltés böngészőben' gombot!).")
-                }
-                outFile
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanApkUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-        }
-
-        updatingApp = false
-        updateProgress = null
-        downloadResult.onSuccess { file ->
-            updateStatusMsg = "Letöltve! Koppints a megnyíló ablakban a Frissítés gombra."
-            runCatching { launchApkInstaller(file) }.onFailure { err ->
-                updateStatusMsg = "Nem sikerült elindítani a telepítőt: \${err.message}"
-            }
+            context.startActivity(intent)
+            updateStatusMsg = "Megnyitva a böngészőben! Letöltés után koppints a gyerekzar.apk fájlra a telepítéshez."
         }.onFailure { err ->
-            updateStatusMsg = "Frissítési hiba: \${err.message ?: "Ismeretlen hiba"}"
+            updateStatusMsg = "Nem sikerült megnyitni a böngészőt: \${err.message ?: "Ismeretlen hiba"}"
         }
     }
 
@@ -1857,11 +1747,6 @@ fun GyerekZarHomeScreen(
                 perms = checkPermissions(context)
                 policyState = PolicyRepository.load(context)
                 lastSyncMs = PolicyRepository.lastSyncTimestampMs
-                val pending = pendingAutoDownloadUrl
-                if (pending != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls())) {
-                    pendingAutoDownloadUrl = null
-                    scope.launch { downloadAndInstallApk(pending) }
-                }
             }
         }
         owner?.lifecycle?.addObserver(observer)
@@ -1997,15 +1882,15 @@ fun GyerekZarHomeScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Töltsd le és telepítsd a frissítést — a PIN, a párosítás és az engedélyek megmaradnak.",
+                        "Töltsd le a frissítést böngészőben — a PIN, a párosítás és az engedélyek megmaradnak (ha aláírási ütközést ír, egyszer töröld a régi appot).",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(
-                        onClick = { scope.launch { downloadAndInstallApk(remoteApkUrl!!) } },
-                        enabled = !updatingApp && !checkingUpdate,
+                        onClick = { openApkInBrowser(remoteApkUrl!!) },
+                        enabled = !checkingUpdate,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(if (updatingApp) "Letöltés (\${updateProgress ?: 0}%)..." else "Frissítés most")
+                        Text("Frissítés letöltése böngészőben")
                     }
                 }
             }
@@ -2231,7 +2116,7 @@ fun GyerekZarHomeScreen(
                 }
             }
 
-            // STEP 3: IN-APP SELF-UPDATE
+            // STEP 3: SAFE BROWSER UPDATE
             val hasNewerVersion = remoteVersionCode != null && remoteVersionCode!! > BuildConfig.VERSION_CODE
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2241,7 +2126,7 @@ fun GyerekZarHomeScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "A frissítés felültelepíti az appot — a PIN-kód, az összekapcsolás és az engedélyek megmaradnak.",
+                        "A biztonságosabb telepítés érdekében a frissítés a telefon böngészőjén keresztül töltődik le. Ha a Google figyelmeztetést mutat: További részletek → Telepítés mindenképp. Ha csomagütközést ír: egyszer töröld a régi appot.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2254,59 +2139,35 @@ fun GyerekZarHomeScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Button(
-                            onClick = { scope.launch { downloadAndInstallApk(remoteApkUrl!!) } },
-                            enabled = !updatingApp && !checkingUpdate,
+                            onClick = { openApkInBrowser(remoteApkUrl!!) },
+                            enabled = !checkingUpdate,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (updatingApp) "Letöltés (\${updateProgress ?: 0}%)..." else "Frissítés letöltése és telepítése")
+                            Text("Frissítés letöltése böngészőben")
                         }
                     } else if (hasNewerVersion && remoteApkUrl == null) {
                         Text(
-                            "Új verzió érhető el (v\$remoteVersionName), de a szerveren nincs beállítva közvetlen APK letöltési link (PUBLIC_APK_URL).",
+                            "Új verzió érhető el (v\$remoteVersionName), de a szerveren nincs beállítva közvetlen APK letöltési link.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
                     }
 
-                    if (updatingApp) {
-                        if (updateProgress != null) {
-                            LinearProgressIndicator(
-                                progress = { (updateProgress!! / 100f).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = { scope.launch { checkForAppUpdate(silent = false) } },
-                            enabled = !checkingUpdate && !updatingApp,
+                            enabled = !checkingUpdate,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(if (checkingUpdate) "Ellenőrzés..." else "Frissítés ellenőrzése")
                         }
                         if (!hasNewerVersion && remoteApkUrl != null) {
                             OutlinedButton(
-                                onClick = { scope.launch { downloadAndInstallApk(remoteApkUrl!!) } },
-                                enabled = !checkingUpdate && !updatingApp
+                                onClick = { openApkInBrowser(remoteApkUrl!!) },
+                                enabled = !checkingUpdate
                             ) {
-                                Text("Újratelepítés")
+                                Text("Letöltés")
                             }
-                        }
-                    }
-
-                    if (remoteApkUrl != null) {
-                        TextButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(remoteApkUrl!!)))
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Letöltés böngészőben (ha az appon belüli letöltés elakad)")
                         }
                     }
 
