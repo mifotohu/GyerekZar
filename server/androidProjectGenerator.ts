@@ -93,10 +93,27 @@ android {
         buildConfigField("String", "SERVER_WS_URL", "\\"${wsBaseUrl}/ws\\"")
     }
 
+    val keystorePath = System.getenv("KEYSTORE_PATH").orEmpty()
+    val hasReleaseKeystore = keystorePath.isNotBlank() && file(keystorePath).exists()
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("permanent") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("permanent")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -104,6 +121,9 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("permanent")
+            }
         }
     }
 
@@ -1356,6 +1376,10 @@ fun GyerekZarHomeScreen(
                     if (!resp.isSuccessful) {
                         throw IllegalStateException("Letöltési hiba (HTTP \${resp.code})")
                     }
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                    if (contentType.contains("text/html")) {
+                        throw IllegalStateException("A tárhely védelmi oldalt adott vissza. Koppints a 'Letöltés böngészőben' gombra!")
+                    }
                     val body = resp.body ?: throw IllegalStateException("Üres válasz a letöltési linkről.")
                     val total = body.contentLength()
                     body.byteStream().use { input ->
@@ -1385,7 +1409,7 @@ fun GyerekZarHomeScreen(
                 val header = ByteArray(2)
                 outFile.inputStream().use { it.read(header) }
                 if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
-                    throw IllegalStateException("A letöltött fájl nem érvényes APK csomag.")
+                    throw IllegalStateException("A letöltött fájl nem érvényes APK csomag (használd a 'Letöltés böngészőben' gombot!).")
                 }
                 outFile
             }
@@ -1830,6 +1854,19 @@ fun GyerekZarHomeScreen(
                             ) {
                                 Text("Újratelepítés")
                             }
+                        }
+                    }
+
+                    if (remoteApkUrl != null) {
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(remoteApkUrl!!)))
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Letöltés böngészőben (ha az appon belüli letöltés elakad)")
                         }
                     }
 
