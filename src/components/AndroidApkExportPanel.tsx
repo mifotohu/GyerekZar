@@ -183,22 +183,27 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
             {showApkUrlEditor && (
               <form
                 onSubmit={handleSaveApkUrl}
-                className="mt-3 pt-3 border-t border-slate-100 flex flex-col sm:flex-row gap-2"
+                className="mt-3 pt-3 border-t border-slate-100 space-y-2"
               >
-                <input
-                  type="url"
-                  value={apkUrlDraft}
-                  onChange={(e) => setApkUrlDraft(e.target.value)}
-                  placeholder="https://.../gyerekzar.apk"
-                  className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-                <button
-                  type="submit"
-                  disabled={savingApkUrl}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg whitespace-nowrap"
-                >
-                  {savingApkUrl ? 'Mentés...' : 'Mentés'}
-                </button>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={apkUrlDraft}
+                    onChange={(e) => setApkUrlDraft(e.target.value)}
+                    placeholder="https://github.com/felhasznalo/repo/releases/latest/download/gyerekzar.apk"
+                    className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingApkUrl}
+                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg whitespace-nowrap"
+                  >
+                    {savingApkUrl ? 'Mentés...' : 'Mentés'}
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500 break-all">
+                  Jelenleg mentett link: {apkDownloadUrl || 'nincs megadva'}
+                </p>
               </form>
             )}
             {apkUrlErr && (

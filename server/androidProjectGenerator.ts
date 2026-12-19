@@ -1604,7 +1604,7 @@ fun GyerekZarHomeScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("GyerekZár — Gyerek telefon beállítás", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("GyerekZár (v\${BuildConfig.VERSION_NAME}) — Gyerek telefon", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
         if (!isPinConfigured) {
             Text("1. lépés: Állíts be egy 4–8 számjegyű helyi PIN-kódot (ez védi a GyerekZár beállításait ezen a telefonon).")
@@ -1706,6 +1706,9 @@ fun GyerekZarHomeScreen(
 
                     if (statusMsg != null) {
                         Text(statusMsg!!, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (errorMsg != null) {
+                        Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                     }
 
                     val blockedApps = policyState.apps.filter { it.status == "blocked" }.map { it.appName }
@@ -1888,7 +1891,7 @@ fun GyerekZarHomeScreen(
             }
         }
 
-        if (errorMsg != null) {
+        if (!isUnlocked && errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
     }
