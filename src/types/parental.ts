@@ -26,6 +26,9 @@ export interface ScheduleRule {
   bedtimeEnd: string;
   dailyScreenTimeLimitMinutes: number;
   usedScreenTimeTodayMinutes: number;
+  /** Külön napi keret szombatra és vasárnapra. */
+  weekendLimitEnabled?: boolean;
+  weekendDailyScreenTimeLimitMinutes?: number;
 }
 
 export interface RemoteLockState {

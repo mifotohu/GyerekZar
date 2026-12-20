@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, Plus, Smartphone, Trash2, X } from 'lucide-react';
 import type { ChildDevice, FamilyPolicySnapshot } from '../types/parental';
 import { addChildDeviceApi, deleteChildDeviceApi } from '../lib/api';
+import { effectiveDailyLimitMinutes } from '../lib/schedule';
 
 interface ChildSwitcherBarProps {
   token: string;
@@ -112,7 +113,7 @@ export const ChildSwitcherBar: React.FC<ChildSwitcherBarProps> = ({
                     </div>
                     <div className="flex items-center gap-1.5 text-xs text-slate-500">
                       <span className="font-mono tabular-nums">
-                        {dev.schedule.usedScreenTimeTodayMinutes}/{dev.schedule.dailyScreenTimeLimitMinutes}p
+                        {dev.schedule.usedScreenTimeTodayMinutes}/{effectiveDailyLimitMinutes(dev.schedule)}p
                       </span>
                       <span aria-hidden="true">·</span>
                       <span

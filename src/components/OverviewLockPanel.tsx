@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, Clock, Copy, Lock, ShieldAlert, Unlock } from 'lucide-react';
 import type { ChildDevice, FamilyPolicySnapshot } from '../types/parental';
 import { clearRemoteLockApi, triggerRemoteLockApi } from '../lib/api';
+import { effectiveDailyLimitMinutes } from '../lib/schedule';
 
 interface OverviewLockPanelProps {
   token: string;
@@ -94,7 +95,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
     100,
     Math.round(
       (device.schedule.usedScreenTimeTodayMinutes /
-        Math.max(1, device.schedule.dailyScreenTimeLimitMinutes)) *
+        Math.max(1, effectiveDailyLimitMinutes(device.schedule))) *
         100
     )
   );
@@ -338,7 +339,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
               {device.schedule.usedScreenTimeTodayMinutes}
             </span>
             <span className="text-sm text-slate-500">
-              / {device.schedule.dailyScreenTimeLimitMinutes} perc
+              / {effectiveDailyLimitMinutes(device.schedule)} perc
             </span>
           </div>
           <div className="mt-3 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">

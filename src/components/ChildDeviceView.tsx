@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Lock, Shield, Smartphone, Unlock, ArrowLeft, Link2 } from 'lucide-react';
 import type { AppRule, ChildDevice, FamilyPolicySnapshot } from '../types/parental';
 import { childDeviceTickApi, childPinUnlockApi, pairChildDeviceApi } from '../lib/api';
+import { effectiveDailyLimitMinutes } from '../lib/schedule';
 
 interface ChildDeviceViewProps {
   family: FamilyPolicySnapshot;
@@ -63,7 +64,7 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
 
   const remainingDailyMinutes = Math.max(
     0,
-    device.schedule.dailyScreenTimeLimitMinutes - device.schedule.usedScreenTimeTodayMinutes
+    effectiveDailyLimitMinutes(device.schedule) - device.schedule.usedScreenTimeTodayMinutes
   );
 
   const isDailyLimitReached = remainingDailyMinutes <= 0;
@@ -403,7 +404,7 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
 
                 <div className="text-xs text-center text-slate-500 font-mono tabular-nums">
                   Összes mai képernyőidő: {device.schedule.usedScreenTimeTodayMinutes} /{' '}
-                  {device.schedule.dailyScreenTimeLimitMinutes} perc
+                  {effectiveDailyLimitMinutes(device.schedule)} perc
                 </div>
               </div>
             ) : (
@@ -417,7 +418,7 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
                       <div className="text-lg font-semibold font-mono tabular-nums text-slate-900">
                         {Math.max(
                           0,
-                          device.schedule.dailyScreenTimeLimitMinutes -
+                          effectiveDailyLimitMinutes(device.schedule) -
                             device.schedule.usedScreenTimeTodayMinutes
                         )}{' '}
                         perc
@@ -494,7 +495,7 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
                   </span>
                   <span className="font-mono tabular-nums">
                     {device.schedule.usedScreenTimeTodayMinutes} /{' '}
-                    {device.schedule.dailyScreenTimeLimitMinutes}p
+                    {effectiveDailyLimitMinutes(device.schedule)}p
                   </span>
                 </div>
               </div>

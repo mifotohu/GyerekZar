@@ -17,6 +17,13 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
   const [childName, setChildName] = useState(device.childName);
   const [deviceName, setDeviceName] = useState(device.deviceName);
   const [dailyLimit, setDailyLimit] = useState(device.schedule.dailyScreenTimeLimitMinutes);
+  const [weekendLimitEnabled, setWeekendLimitEnabled] = useState(
+    device.schedule.weekendLimitEnabled === true
+  );
+  const [weekendLimit, setWeekendLimit] = useState(
+    device.schedule.weekendDailyScreenTimeLimitMinutes ??
+      device.schedule.dailyScreenTimeLimitMinutes
+  );
   const [bedtimeEnabled, setBedtimeEnabled] = useState(device.schedule.bedtimeEnabled);
   const [bedtimeStart, setBedtimeStart] = useState(device.schedule.bedtimeStart);
   const [bedtimeEnd, setBedtimeEnd] = useState(device.schedule.bedtimeEnd);
@@ -31,6 +38,11 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
     setChildName(device.childName);
     setDeviceName(device.deviceName);
     setDailyLimit(device.schedule.dailyScreenTimeLimitMinutes);
+    setWeekendLimitEnabled(device.schedule.weekendLimitEnabled === true);
+    setWeekendLimit(
+      device.schedule.weekendDailyScreenTimeLimitMinutes ??
+        device.schedule.dailyScreenTimeLimitMinutes
+    );
     setBedtimeEnabled(device.schedule.bedtimeEnabled);
     setBedtimeStart(device.schedule.bedtimeStart);
     setBedtimeEnd(device.schedule.bedtimeEnd);
@@ -40,6 +52,8 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
     device.childName,
     device.deviceName,
     device.schedule.dailyScreenTimeLimitMinutes,
+    device.schedule.weekendLimitEnabled,
+    device.schedule.weekendDailyScreenTimeLimitMinutes,
     device.schedule.bedtimeEnabled,
     device.schedule.bedtimeStart,
     device.schedule.bedtimeEnd,
@@ -56,6 +70,8 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
         childName,
         deviceName,
         dailyScreenTimeLimitMinutes: dailyLimit,
+        weekendLimitEnabled,
+        weekendDailyScreenTimeLimitMinutes: weekendLimit,
         bedtimeEnabled,
         bedtimeStart,
         bedtimeEnd,
@@ -192,6 +208,73 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="border-t border-slate-200 pt-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-sm font-medium text-slate-900">
+                Külön hétvégi keret (szombat–vasárnap)
+              </div>
+              <div className="text-xs text-slate-500">
+                Ha ki van kapcsolva, hétvégén is a fenti napi keret érvényes.
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={weekendLimitEnabled}
+              onClick={() => setWeekendLimitEnabled((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                weekendLimitEnabled ? 'bg-blue-700' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  weekendLimitEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {weekendLimitEnabled && (
+            <>
+              <div className="flex items-center justify-between">
+                <label htmlFor="weekend-limit-range" className="text-sm font-medium text-slate-700">
+                  Hétvégi napi képernyőidő
+                </label>
+                <span className="text-base font-semibold font-mono tabular-nums text-blue-700">
+                  {weekendLimit} perc ({(weekendLimit / 60).toFixed(1)} óra)
+                </span>
+              </div>
+              <input
+                id="weekend-limit-range"
+                type="range"
+                min={15}
+                max={360}
+                step={15}
+                value={weekendLimit}
+                onChange={(e) => setWeekendLimit(Number(e.target.value))}
+                className="w-full accent-blue-700"
+              />
+              <div className="flex flex-wrap gap-2">
+                {[60, 90, 120, 180, 240, 300].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setWeekendLimit(val)}
+                    className={`px-3 py-1.5 text-xs font-mono tabular-nums rounded-lg border transition-colors ${
+                      weekendLimit === val
+                        ? 'bg-blue-700 text-white border-blue-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {val} perc
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="border-t border-slate-200 pt-6 space-y-4">

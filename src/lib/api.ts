@@ -145,6 +145,8 @@ export function updateRulesApi(
     childName?: string;
     deviceName?: string;
     dailyScreenTimeLimitMinutes?: number;
+    weekendLimitEnabled?: boolean;
+    weekendDailyScreenTimeLimitMinutes?: number;
     bedtimeEnabled?: boolean;
     bedtimeStart?: string;
     bedtimeEnd?: string;

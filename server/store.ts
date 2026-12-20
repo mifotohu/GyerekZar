@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -39,7 +39,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.viber.voip',
     appName: 'Viber',
-    category: 'Kommunikáció',
+    category: 'KommunikĂˇciĂł',
     teenStatus: 'allowed',
     kidStatus: 'allowed',
     dailyLimitMinutes: 0,
@@ -47,7 +47,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.whatsapp',
     appName: 'WhatsApp',
-    category: 'Kommunikáció',
+    category: 'KommunikĂˇciĂł',
     teenStatus: 'allowed',
     kidStatus: 'allowed',
     dailyLimitMinutes: 0,
@@ -55,7 +55,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.facebook.orca',
     appName: 'Messenger',
-    category: 'Kommunikáció',
+    category: 'KommunikĂˇciĂł',
     teenStatus: 'allowed',
     kidStatus: 'blocked',
     dailyLimitMinutes: 0,
@@ -63,7 +63,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.discord',
     appName: 'Discord',
-    category: 'Kommunikáció',
+    category: 'KommunikĂˇciĂł',
     teenStatus: 'limited',
     kidStatus: 'blocked',
     dailyLimitMinutes: 45,
@@ -71,7 +71,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.facebook.katana',
     appName: 'Facebook',
-    category: 'Közösségi',
+    category: 'KĂ¶zĂ¶ssĂ©gi',
     teenStatus: 'blocked',
     kidStatus: 'blocked',
     dailyLimitMinutes: 0,
@@ -79,7 +79,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.instagram.android',
     appName: 'Instagram',
-    category: 'Közösségi',
+    category: 'KĂ¶zĂ¶ssĂ©gi',
     teenStatus: 'limited',
     kidStatus: 'blocked',
     dailyLimitMinutes: 30,
@@ -87,7 +87,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.instagram.barcelona',
     appName: 'Threads',
-    category: 'Közösségi',
+    category: 'KĂ¶zĂ¶ssĂ©gi',
     teenStatus: 'blocked',
     kidStatus: 'blocked',
     dailyLimitMinutes: 0,
@@ -95,7 +95,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.pinterest',
     appName: 'Pinterest',
-    category: 'Közösségi',
+    category: 'KĂ¶zĂ¶ssĂ©gi',
     teenStatus: 'allowed',
     kidStatus: 'allowed',
     dailyLimitMinutes: 0,
@@ -103,7 +103,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.zhiliaoapp.musically',
     appName: 'TikTok',
-    category: 'Közösségi',
+    category: 'KĂ¶zĂ¶ssĂ©gi',
     teenStatus: 'blocked',
     kidStatus: 'blocked',
     dailyLimitMinutes: 0,
@@ -111,7 +111,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.snapchat.android',
     appName: 'Snapchat',
-    category: 'Közösségi',
+    category: 'KĂ¶zĂ¶ssĂ©gi',
     teenStatus: 'blocked',
     kidStatus: 'blocked',
     dailyLimitMinutes: 0,
@@ -119,7 +119,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.google.android.youtube',
     appName: 'YouTube',
-    category: 'Videó',
+    category: 'VideĂł',
     teenStatus: 'limited',
     kidStatus: 'limited',
     dailyLimitMinutes: 45,
@@ -127,7 +127,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.netflix.mediaclient',
     appName: 'Netflix',
-    category: 'Videó',
+    category: 'VideĂł',
     teenStatus: 'allowed',
     kidStatus: 'limited',
     dailyLimitMinutes: 60,
@@ -143,7 +143,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.roblox.client',
     appName: 'Roblox',
-    category: 'Játék',
+    category: 'JĂˇtĂ©k',
     teenStatus: 'limited',
     kidStatus: 'limited',
     dailyLimitMinutes: 30,
@@ -151,7 +151,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.supercell.brawlstars',
     appName: 'Brawl Stars',
-    category: 'Játék',
+    category: 'JĂˇtĂ©k',
     teenStatus: 'blocked',
     kidStatus: 'blocked',
     dailyLimitMinutes: 0,
@@ -159,7 +159,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.mojang.minecraftpe',
     appName: 'Minecraft',
-    category: 'Játék',
+    category: 'JĂˇtĂ©k',
     teenStatus: 'allowed',
     kidStatus: 'limited',
     dailyLimitMinutes: 45,
@@ -167,7 +167,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.android.chrome',
     appName: 'Google Chrome',
-    category: 'Böngésző',
+    category: 'BĂ¶ngĂ©szĹ‘',
     teenStatus: 'allowed',
     kidStatus: 'limited',
     dailyLimitMinutes: 40,
@@ -175,7 +175,7 @@ const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
   {
     packageName: 'com.duolingo',
     appName: 'Duolingo',
-    category: 'Tanulás',
+    category: 'TanulĂˇs',
     teenStatus: 'allowed',
     kidStatus: 'allowed',
     dailyLimitMinutes: 0,
@@ -229,7 +229,7 @@ function createDefaultState(): StoredState {
           lockedAt: null,
           lockUntil: null,
           durationMinutes: null,
-          reason: 'Pihenőidő — a szülő távolról zárolta a telefont.',
+          reason: 'PihenĹ‘idĹ‘ â€” a szĂĽlĹ‘ tĂˇvolrĂłl zĂˇrolta a telefont.',
           defaultLockDurationMinutes: 30,
         },
         apps: cloneDefaultApps('teen'),
@@ -238,13 +238,13 @@ function createDefaultState(): StoredState {
             id: 'evt-init-1',
             timestamp: now - 3600_000,
             type: 'device_sync',
-            message: 'A telefon csatlakozott és átvette a szülői szabályokat.',
+            message: 'A telefon csatlakozott Ă©s Ăˇtvette a szĂĽlĹ‘i szabĂˇlyokat.',
           },
           {
             id: 'evt-init-2',
             timestamp: now - 1800_000,
             type: 'app_blocked',
-            message: 'A TikTok megnyitását a rendszer megakadályozta.',
+            message: 'A TikTok megnyitĂˇsĂˇt a rendszer megakadĂˇlyozta.',
           },
         ],
       },
@@ -269,7 +269,7 @@ function createDefaultState(): StoredState {
           lockedAt: null,
           lockUntil: null,
           durationMinutes: null,
-          reason: 'Leckeidő — a telefon ideiglenesen zárolva.',
+          reason: 'LeckeidĹ‘ â€” a telefon ideiglenesen zĂˇrolva.',
           defaultLockDurationMinutes: 20,
         },
         apps: cloneDefaultApps('kid'),
@@ -278,7 +278,7 @@ function createDefaultState(): StoredState {
             id: 'evt-lili-1',
             timestamp: now - 900_000,
             type: 'rule_update',
-            message: 'Készülékprofil létrehozva (Összekapcsoló kód: 739204).',
+            message: 'KĂ©szĂĽlĂ©kprofil lĂ©trehozva (Ă–sszekapcsolĂł kĂłd: 739204).',
           },
         ],
       },
@@ -441,18 +441,18 @@ export function setupInitialParentAndPin(input: {
     return {
       ok: false,
       status: 409,
-      error: 'A szülői fiók és PIN-kód már regisztrálva van. Lépjen be a PIN-kódjával.',
+      error: 'A szĂĽlĹ‘i fiĂłk Ă©s PIN-kĂłd mĂˇr regisztrĂˇlva van. LĂ©pjen be a PIN-kĂłdjĂˇval.',
     };
   }
   if (!isValidPinFormat(input.pin)) {
-    return { ok: false, status: 400, error: 'A PIN-kódnak 4–8 számjegyből kell állnia.' };
+    return { ok: false, status: 400, error: 'A PIN-kĂłdnak 4â€“8 szĂˇmjegybĹ‘l kell Ăˇllnia.' };
   }
 
-  const cleanName = (input.name || '').trim().slice(0, 60) || 'Szülő';
+  const cleanName = (input.name || '').trim().slice(0, 60) || 'SzĂĽlĹ‘';
   const cleanEmail = (input.email || '').trim().slice(0, 100);
 
   if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    return { ok: false, status: 400, error: 'Kérjük, adjon meg érvényes e-mail címet.' };
+    return { ok: false, status: 400, error: 'KĂ©rjĂĽk, adjon meg Ă©rvĂ©nyes e-mail cĂ­met.' };
   }
 
   state.pinHash = hashPin(input.pin);
@@ -464,7 +464,7 @@ export function setupInitialParentAndPin(input: {
     appendDeviceAudit(
       state.devices[0],
       'pin_change',
-      `Szülői fiók regisztrálva (${cleanName}) és PIN-kód beállítva.`
+      `SzĂĽlĹ‘i fiĂłk regisztrĂˇlva (${cleanName}) Ă©s PIN-kĂłd beĂˇllĂ­tva.`
     );
   }
   saveState(state);
@@ -491,14 +491,14 @@ export function changeParentPin(
   newPin: string
 ): { ok: true } | { ok: false; status: number; error: string } {
   if (!verifyParentPin(currentPin)) {
-    return { ok: false, status: 401, error: 'A jelenlegi PIN-kód hibás.' };
+    return { ok: false, status: 401, error: 'A jelenlegi PIN-kĂłd hibĂˇs.' };
   }
   if (!isValidPinFormat(newPin)) {
-    return { ok: false, status: 400, error: 'Az új PIN-kódnak 4–8 számjegyből kell állnia.' };
+    return { ok: false, status: 400, error: 'Az Ăşj PIN-kĂłdnak 4â€“8 szĂˇmjegybĹ‘l kell Ăˇllnia.' };
   }
   state.pinHash = hashPin(newPin);
   if (state.devices[0]) {
-    appendDeviceAudit(state.devices[0], 'pin_change', 'A szülői PIN-kód megváltoztatva.');
+    appendDeviceAudit(state.devices[0], 'pin_change', 'A szĂĽlĹ‘i PIN-kĂłd megvĂˇltoztatva.');
   }
   saveState(state);
   return { ok: true };
@@ -559,7 +559,7 @@ function resetCountersIfNewDay(): boolean {
     for (const app of device.apps) {
       app.usedMinutesToday = 0;
     }
-    appendDeviceAudit(device, 'rule_update', `Új nap (${today}) — napi képernyőidő-számlálók automatikusan nullázva.`);
+    appendDeviceAudit(device, 'rule_update', `Ăšj nap (${today}) â€” napi kĂ©pernyĹ‘idĹ‘-szĂˇmlĂˇlĂłk automatikusan nullĂˇzva.`);
   }
   saveState(state);
   return true;
@@ -577,7 +577,7 @@ export function expireLocksIfNeeded(): boolean {
       device.remoteLock.isLocked = false;
       device.remoteLock.lockedAt = null;
       device.remoteLock.lockUntil = null;
-      appendDeviceAudit(device, 'unlock', 'Az időzített távoli zárolás automatikusan lejárt.');
+      appendDeviceAudit(device, 'unlock', 'Az idĹ‘zĂ­tett tĂˇvoli zĂˇrolĂˇs automatikusan lejĂˇrt.');
       changed = true;
     }
   }
@@ -629,12 +629,12 @@ export function addChildDevice(input: {
 }): { ok: true; device: ChildDevice; snapshot: FamilyPolicySnapshot } | { ok: false; error: string } {
   const childName = input.childName.trim().slice(0, 40);
   const deviceName = input.deviceName.trim().slice(0, 48);
-  const deviceModel = (input.deviceModel || 'Android Készülék').trim().slice(0, 48);
+  const deviceModel = (input.deviceModel || 'Android KĂ©szĂĽlĂ©k').trim().slice(0, 48);
 
   if (childName.length < 1 || deviceName.length < 2) {
     return {
       ok: false,
-      error: 'Adja meg a gyerek nevét és a készülék elnevezését.',
+      error: 'Adja meg a gyerek nevĂ©t Ă©s a kĂ©szĂĽlĂ©k elnevezĂ©sĂ©t.',
     };
   }
 
@@ -664,13 +664,15 @@ export function addChildDevice(input: {
       bedtimeEnd: '07:00',
       dailyScreenTimeLimitMinutes: limit,
       usedScreenTimeTodayMinutes: 0,
+      weekendLimitEnabled: false,
+      weekendDailyScreenTimeLimitMinutes: limit,
     },
     remoteLock: {
       isLocked: false,
       lockedAt: null,
       lockUntil: null,
       durationMinutes: null,
-      reason: 'Pihenőidő — a szülő távolról zárolta a készüléket.',
+      reason: 'PihenĹ‘idĹ‘ â€” a szĂĽlĹ‘ tĂˇvolrĂłl zĂˇrolta a kĂ©szĂĽlĂ©ket.',
       defaultLockDurationMinutes: 30,
     },
     apps: cloneDefaultApps('teen'),
@@ -679,7 +681,7 @@ export function addChildDevice(input: {
         id: `evt-${crypto.randomUUID().slice(0, 8)}`,
         timestamp: Date.now(),
         type: 'rule_update',
-        message: `${deviceName} hozzáadva (Párosító kód: ${code}).`,
+        message: `${deviceName} hozzĂˇadva (PĂˇrosĂ­tĂł kĂłd: ${code}).`,
       },
     ],
   };
@@ -696,12 +698,12 @@ export function deleteChildDevice(
     return {
       ok: false,
       status: 400,
-      error: 'Legalább egy gyerek készüléknek maradnia kell a fiókban.',
+      error: 'LegalĂˇbb egy gyerek kĂ©szĂĽlĂ©knek maradnia kell a fiĂłkban.',
     };
   }
   const idx = state.devices.findIndex((d) => d.id === deviceId);
   if (idx === -1) {
-    return { ok: false, status: 404, error: 'A készülék nem található.' };
+    return { ok: false, status: 404, error: 'A kĂ©szĂĽlĂ©k nem talĂˇlhatĂł.' };
   }
   state.devices.splice(idx, 1);
   saveState(state);
@@ -719,7 +721,7 @@ export function pairChildDeviceByCode(
   if (!device) {
     return {
       ok: false,
-      error: 'Érvénytelen párosító kód. Ellenőrizze a szülői felületen látható 6 jegyű kódot.',
+      error: 'Ă‰rvĂ©nytelen pĂˇrosĂ­tĂł kĂłd. EllenĹ‘rizze a szĂĽlĹ‘i felĂĽleten lĂˇthatĂł 6 jegyĹ± kĂłdot.',
     };
   }
   device.paired = true;
@@ -733,9 +735,27 @@ export function pairChildDeviceByCode(
   if (typeof appVersionName === 'string' && appVersionName.trim().length > 0) {
     device.appVersionName = appVersionName.trim().slice(0, 24);
   }
-  appendDeviceAudit(device, 'device_sync', `${device.deviceName} sikeresen párosítva (${clean}).`);
+  appendDeviceAudit(device, 'device_sync', `${device.deviceName} sikeresen pĂˇrosĂ­tva (${clean}).`);
   saveState(state);
   return { ok: true, device: cloneDevice(device), snapshot: getFamilyPolicySnapshot() };
+}
+
+/**
+ * A mai napra Ă©rvĂ©nyes kĂ©pernyĹ‘idĹ‘-keret.
+ * HĂ©tvĂ©gĂ©n (szombat, vasĂˇrnap) a kĂĽlĂ¶n hĂ©tvĂ©gi keret, ha be van kapcsolva.
+ */
+export function effectiveDailyLimitMinutes(schedule: ScheduleRule, nowDate = new Date()): number {
+  const day = nowDate.getDay(); // 0 = vasĂˇrnap, 6 = szombat
+  const isWeekend = day === 0 || day === 6;
+  if (
+    isWeekend &&
+    schedule.weekendLimitEnabled === true &&
+    typeof schedule.weekendDailyScreenTimeLimitMinutes === 'number' &&
+    Number.isFinite(schedule.weekendDailyScreenTimeLimitMinutes)
+  ) {
+    return schedule.weekendDailyScreenTimeLimitMinutes;
+  }
+  return schedule.dailyScreenTimeLimitMinutes;
 }
 
 export function isTimeInBedtime(schedule: ScheduleRule, nowDate = new Date()): boolean {
@@ -784,8 +804,8 @@ export function setRemoteLockForDevice(
 
     const label =
       cleanDuration !== null
-        ? `Távoli zárolás aktiválva (${cleanDuration} percre).`
-        : 'Azonnali távoli zárolás aktiválva (kézi feloldásig).';
+        ? `TĂˇvoli zĂˇrolĂˇs aktivĂˇlva (${cleanDuration} percre).`
+        : 'Azonnali tĂˇvoli zĂˇrolĂˇs aktivĂˇlva (kĂ©zi feloldĂˇsig).';
     appendDeviceAudit(device, 'lock', label);
   }
 
@@ -813,8 +833,8 @@ export function clearRemoteLockForDevice(
       device,
       'unlock',
       source === 'child_pin'
-        ? 'Készülék feloldva a gyerek telefonján szülői PIN-kóddal.'
-        : 'Távoli zárolás feloldva a szülői vezérlőpultból.'
+        ? 'KĂ©szĂĽlĂ©k feloldva a gyerek telefonjĂˇn szĂĽlĹ‘i PIN-kĂłddal.'
+        : 'TĂˇvoli zĂˇrolĂˇs feloldva a szĂĽlĹ‘i vezĂ©rlĹ‘pultbĂłl.'
     );
   }
 
@@ -829,6 +849,8 @@ export function updateScheduleForDevice(
     deviceName?: string;
     dailyScreenTimeLimitMinutes?: number;
     usedScreenTimeTodayMinutes?: number;
+    weekendLimitEnabled?: boolean;
+    weekendDailyScreenTimeLimitMinutes?: number;
     bedtimeEnabled?: boolean;
     bedtimeStart?: string;
     bedtimeEnd?: string;
@@ -863,6 +885,18 @@ export function updateScheduleForDevice(
       Math.min(1440, Math.round(input.usedScreenTimeTodayMinutes))
     );
   }
+  if (typeof input.weekendLimitEnabled === 'boolean') {
+    device.schedule.weekendLimitEnabled = input.weekendLimitEnabled;
+  }
+  if (
+    typeof input.weekendDailyScreenTimeLimitMinutes === 'number' &&
+    Number.isFinite(input.weekendDailyScreenTimeLimitMinutes)
+  ) {
+    device.schedule.weekendDailyScreenTimeLimitMinutes = Math.max(
+      10,
+      Math.min(720, Math.round(input.weekendDailyScreenTimeLimitMinutes))
+    );
+  }
   if (typeof input.bedtimeEnabled === 'boolean') {
     device.schedule.bedtimeEnabled = input.bedtimeEnabled;
   }
@@ -889,7 +923,7 @@ export function updateScheduleForDevice(
   appendDeviceAudit(
     device,
     'rule_update',
-    `Képernyőidő és zárolási beállítások frissítve (napi limit: ${device.schedule.dailyScreenTimeLimitMinutes} perc).`
+    `KĂ©pernyĹ‘idĹ‘ Ă©s zĂˇrolĂˇsi beĂˇllĂ­tĂˇsok frissĂ­tve (napi limit: ${device.schedule.dailyScreenTimeLimitMinutes} perc).`
   );
   saveState(state);
   return getFamilyPolicySnapshot();
@@ -917,11 +951,11 @@ export function updateAppRuleForDevice(
 
   const statusText =
     target.status === 'allowed'
-      ? 'Engedélyezve'
+      ? 'EngedĂ©lyezve'
       : target.status === 'blocked'
         ? 'Tiltva'
         : `${target.dailyLimitMinutes} perc/nap limit`;
-  appendDeviceAudit(device, 'rule_update', `${target.appName} szabály módosítva: ${statusText}.`);
+  appendDeviceAudit(device, 'rule_update', `${target.appName} szabĂˇly mĂłdosĂ­tva: ${statusText}.`);
   saveState(state);
   return getFamilyPolicySnapshot();
 }
@@ -938,22 +972,22 @@ export function addAppRuleForDevice(
 ): { ok: true; snapshot: FamilyPolicySnapshot } | { ok: false; error: string } {
   const device = state.devices.find((d) => d.id === deviceId);
   if (!device) {
-    return { ok: false, error: 'A kiválasztott gyerek készülék nem található.' };
+    return { ok: false, error: 'A kivĂˇlasztott gyerek kĂ©szĂĽlĂ©k nem talĂˇlhatĂł.' };
   }
 
   const appName = input.appName.trim().slice(0, 48);
   const packageName = input.packageName.trim().toLowerCase().slice(0, 96);
   if (appName.length < 2) {
-    return { ok: false, error: 'Az alkalmazás neve legalább 2 karakter legyen.' };
+    return { ok: false, error: 'Az alkalmazĂˇs neve legalĂˇbb 2 karakter legyen.' };
   }
   if (!/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/.test(packageName)) {
     return {
       ok: false,
-      error: 'Érvénytelen Android csomagnév (pl. com.example.app).',
+      error: 'Ă‰rvĂ©nytelen Android csomagnĂ©v (pl. com.example.app).',
     };
   }
   if (device.apps.some((a) => a.packageName === packageName)) {
-    return { ok: false, error: 'Ez az Android csomagnév már szerepel a készülék listájában.' };
+    return { ok: false, error: 'Ez az Android csomagnĂ©v mĂˇr szerepel a kĂ©szĂĽlĂ©k listĂˇjĂˇban.' };
   }
 
   device.apps.push({
@@ -969,7 +1003,7 @@ export function addAppRuleForDevice(
   appendDeviceAudit(
     device,
     'rule_update',
-    `Új alkalmazás hozzáadva a szűrőhöz: ${appName} (${packageName}).`
+    `Ăšj alkalmazĂˇs hozzĂˇadva a szĹ±rĹ‘hĂ¶z: ${appName} (${packageName}).`
   );
   saveState(state);
   return { ok: true, snapshot: getFamilyPolicySnapshot() };
@@ -984,7 +1018,7 @@ export function deleteAppRuleForDevice(
   const idx = device.apps.findIndex((a) => a.id === appId);
   if (idx === -1) return null;
   const [removed] = device.apps.splice(idx, 1);
-  appendDeviceAudit(device, 'rule_update', `${removed.appName} eltávolítva a listából.`);
+  appendDeviceAudit(device, 'rule_update', `${removed.appName} eltĂˇvolĂ­tva a listĂˇbĂłl.`);
   saveState(state);
   return getFamilyPolicySnapshot();
 }
@@ -1028,17 +1062,17 @@ export function recordChildHeartbeat(
     saveState(state);
     return {
       allowed: false,
-      blockReason: `Esti pihenőidő aktív (${device.schedule.bedtimeStart} – ${device.schedule.bedtimeEnd}).`,
+      blockReason: `Esti pihenĹ‘idĹ‘ aktĂ­v (${device.schedule.bedtimeStart} â€“ ${device.schedule.bedtimeEnd}).`,
       device: cloneDevice(device),
       snapshot: getFamilyPolicySnapshot(),
     };
   }
 
-  if (device.schedule.usedScreenTimeTodayMinutes >= device.schedule.dailyScreenTimeLimitMinutes) {
+  if (device.schedule.usedScreenTimeTodayMinutes >= effectiveDailyLimitMinutes(device.schedule)) {
     saveState(state);
     return {
       allowed: false,
-      blockReason: 'A napi képernyőidő-keret elfogyott.',
+      blockReason: 'A napi kĂ©pernyĹ‘idĹ‘-keret elfogyott.',
       device: cloneDevice(device),
       snapshot: getFamilyPolicySnapshot(),
     };
@@ -1061,12 +1095,12 @@ export function recordChildHeartbeat(
         appendDeviceAudit(
           device,
           'app_blocked',
-          `${app.appName} indítása megakadályozva (tiltott alkalmazás).`
+          `${app.appName} indĂ­tĂˇsa megakadĂˇlyozva (tiltott alkalmazĂˇs).`
         );
         saveState(state);
         return {
           allowed: false,
-          blockReason: `A szülő letiltotta a(z) ${app.appName} alkalmazást.`,
+          blockReason: `A szĂĽlĹ‘ letiltotta a(z) ${app.appName} alkalmazĂˇst.`,
           device: cloneDevice(device),
           snapshot: getFamilyPolicySnapshot(),
         };
@@ -1075,7 +1109,7 @@ export function recordChildHeartbeat(
         appendDeviceAudit(
           device,
           'app_blocked',
-          `${app.appName} napi időkorlátja (${app.dailyLimitMinutes} perc) lejárt.`
+          `${app.appName} napi idĹ‘korlĂˇtja (${app.dailyLimitMinutes} perc) lejĂˇrt.`
         );
         saveState(state);
         return {
@@ -1096,7 +1130,7 @@ export function recordChildHeartbeat(
         appendDeviceAudit(
           device,
           'app_blocked',
-          `${app.appName} napi időkorlátja (${app.dailyLimitMinutes} perc) lejárt.`
+          `${app.appName} napi idĹ‘korlĂˇtja (${app.dailyLimitMinutes} perc) lejĂˇrt.`
         );
         saveState(state);
         return {
@@ -1116,11 +1150,11 @@ export function recordChildHeartbeat(
     );
   }
 
-  if (device.schedule.usedScreenTimeTodayMinutes >= device.schedule.dailyScreenTimeLimitMinutes) {
+  if (device.schedule.usedScreenTimeTodayMinutes >= effectiveDailyLimitMinutes(device.schedule)) {
     saveState(state);
     return {
       allowed: false,
-      blockReason: 'A napi képernyőidő-keret elfogyott.',
+      blockReason: 'A napi kĂ©pernyĹ‘idĹ‘-keret elfogyott.',
       device: cloneDevice(device),
       snapshot: getFamilyPolicySnapshot(),
     };
@@ -1142,7 +1176,7 @@ export function resetDailyUsageCounters(deviceId: string): FamilyPolicySnapshot 
   for (const app of device.apps) {
     app.usedMinutesToday = 0;
   }
-  appendDeviceAudit(device, 'rule_update', 'Napi képernyőidő-számlálók nullázva.');
+  appendDeviceAudit(device, 'rule_update', 'Napi kĂ©pernyĹ‘idĹ‘-szĂˇmlĂˇlĂłk nullĂˇzva.');
   saveState(state);
   return getFamilyPolicySnapshot();
 }
@@ -1182,7 +1216,7 @@ export function setApkDownloadUrl(
   if (!normalized) {
     return {
       ok: false,
-      error: 'Kérjük, érvényes http:// vagy https:// kezdetű letöltési linket adjon meg.',
+      error: 'KĂ©rjĂĽk, Ă©rvĂ©nyes http:// vagy https:// kezdetĹ± letĂ¶ltĂ©si linket adjon meg.',
     };
   }
   state.apkDownloadUrl = normalized;

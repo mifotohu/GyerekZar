@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 10,
-  versionName: '1.0',
+  versionCode: 11,
+  versionName: '1.5',
   notes:
-    'Állandó aláíró kulcs: mostantól a frissítés a meglévő alkalmazás fölé telepszik, nem kell eltávolítani. A PIN, a párosítás és az engedélyek megmaradnak.',
+    'Telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -327,19 +327,33 @@ data class ParentalPolicy(
     val lockReason: String = "A készülék zárolva van a szülő által.",
     val dailyLimitMinutes: Int = 120,
     val usedTodayMinutes: Int = 0,
+    val weekendLimitEnabled: Boolean = false,
+    val weekendDailyLimitMinutes: Int = 0,
     val bedtimeEnabled: Boolean = true,
     val bedtimeStart: String = "21:00",
     val bedtimeEnd: String = "07:00",
     val apps: List<AppRuleItem> = emptyList()
 ) {
+    /** A mai napra érvényes keret: hétvégén a külön hétvégi keret, ha be van kapcsolva. */
+    fun effectiveDailyLimitMinutes(): Int {
+        val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        val isWeekend = dow == Calendar.SATURDAY || dow == Calendar.SUNDAY
+        return if (isWeekend && weekendLimitEnabled && weekendDailyLimitMinutes > 0) {
+            weekendDailyLimitMinutes
+        } else {
+            dailyLimitMinutes
+        }
+    }
+
     fun isDeviceBlockedNow(): String? {
         if (deviceId.isBlank()) return null
         val now = System.currentTimeMillis()
         if (isRemoteLocked && (lockUntilMs == 0L || now < lockUntilMs)) {
             return lockReason
         }
-        if (usedTodayMinutes >= dailyLimitMinutes) {
-            return "A napi \$dailyLimitMinutes perces képernyőidő-keret elfogyott."
+        val todayLimit = effectiveDailyLimitMinutes()
+        if (usedTodayMinutes >= todayLimit) {
+            return "A napi \$todayLimit perces képernyőidő-keret elfogyott."
         }
         if (bedtimeEnabled && isInBedtimeWindow()) {
             return "Esti pihenőidő aktív (\$bedtimeStart – \$bedtimeEnd)."
@@ -350,18 +364,7 @@ data class ParentalPolicy(
     fun isPackageBlocked(packageName: String): String? {
         if (deviceId.isBlank()) return null
         val pkg = packageName.lowercase().trim()
-        if (
-            pkg.isEmpty() ||
-            pkg.startsWith("hu.gyerekzar.parental") ||
-            pkg == "com.android.systemui" ||
-            pkg == "com.android.settings" ||
-            pkg == "com.android.phone" ||
-            pkg == "com.android.dialer" ||
-            pkg == "com.google.android.dialer" ||
-            pkg == "com.samsung.android.dialer" ||
-            pkg == "com.samsung.android.incallui" ||
-            pkg == "com.android.incallui"
-        ) {
+        if (pkg.isEmpty() || PolicyRepository.isAlwaysAllowedPackage(pkg)) {
             return null
         }
 
@@ -412,6 +415,44 @@ object PolicyRepository {
             "com.google.android.apps.youtube.kids" -> setOf(pkg, "com.google.android.youtube")
             else -> setOf(pkg)
         }
+    }
+
+    /**
+     * Soha nem blokkolható alkalmazások: telefonálás (hívásindítás és -fogadás),
+     * névjegyek, SOS-hívás, valamint a rendszer saját felületei.
+     * Ez akkor is érvényes, ha a telefon egyébként zárolva van vagy esti pihenőidő van.
+     */
+    fun isAlwaysAllowedPackage(packageName: String): Boolean {
+        val pkg = packageName.lowercase().trim()
+        if (pkg.isEmpty()) return true
+        if (pkg.startsWith("hu.gyerekzar.parental")) return true
+        if (pkg == "android" || pkg == "com.android.systemui" || pkg == "com.android.settings") return true
+        // Gyártófüggetlen telefon/hívás felületek
+        if (
+            pkg.contains("dialer") ||
+            pkg.contains("telecom") ||
+            pkg.contains("incallui") ||
+            pkg.contains("callui") ||
+            pkg.contains("emergency") ||
+            pkg.contains("contacts") ||
+            pkg.endsWith(".phone") ||
+            pkg.contains(".phone.") ||
+            pkg.contains("telephony")
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /** Aktív (csörgő vagy folyamatban lévő) hívás - ilyenkor semmit nem zárolunk. */
+    fun isCallActive(context: Context): Boolean {
+        return runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val mode = am.mode
+            mode == android.media.AudioManager.MODE_IN_CALL ||
+                mode == android.media.AudioManager.MODE_IN_COMMUNICATION ||
+                mode == android.media.AudioManager.MODE_RINGTONE
+        }.getOrDefault(false)
     }
 
     fun isIgnoredForegroundPackage(pkg: String): Boolean {
@@ -643,6 +684,8 @@ object PolicyRepository {
             lockReason = remoteLock.optString("reason", "Szülői távoli zárolás aktív."),
             dailyLimitMinutes = schedule.optInt("dailyScreenTimeLimitMinutes", 120),
             usedTodayMinutes = schedule.optInt("usedScreenTimeTodayMinutes", 0),
+            weekendLimitEnabled = schedule.optBoolean("weekendLimitEnabled", false),
+            weekendDailyLimitMinutes = schedule.optInt("weekendDailyScreenTimeLimitMinutes", 0),
             bedtimeEnabled = schedule.optBoolean("bedtimeEnabled", true),
             bedtimeStart = schedule.optString("bedtimeStart", "21:00"),
             bedtimeEnd = schedule.optString("bedtimeEnd", "07:00"),
@@ -764,6 +807,9 @@ class AppBlockerAccessibilityService : AccessibilityService() {
             rootPkg
         }
         if (pkg.isEmpty() || PolicyRepository.isIgnoredForegroundPackage(pkg)) return
+
+        // Hívás közben (bejövő csörgés is) nem avatkozunk be, hogy lehessen telefonálni.
+        if (PolicyRepository.isCallActive(this)) return
 
         PolicyRepository.activeForegroundPackage = pkg
         PolicyRepository.activeForegroundUpdatedMs = System.currentTimeMillis()
@@ -914,7 +960,6 @@ class RemoteSyncService : Service() {
         }
         val notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("GyerekZár")
-            .setContentText("Szinkronizálás aktív")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setSilent(true)
@@ -978,16 +1023,30 @@ class RemoteSyncService : Service() {
         val lockReason = policy.isDeviceBlockedNow()
         val lockedNow = lockReason != null
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+
+        // Telefonálás közben semmit nem zárolunk: a hívás mindig mehet.
+        if (PolicyRepository.isCallActive(this)) {
+            cancelPendingDeviceLock()
+            removeBlockOverlay()
+            return
+        }
+
         if (lockedNow && !lastWasLocked) {
             val reasonText = lockReason!!
-            postLockNotification(reasonText)
             if (!PolicyRepository.mainActivityVisible) {
-                showFullScreenBlockOverlay(reasonText, isDeviceLock = true)
-                launchLockOverlay(reasonText, null)
+                // Csak egyféle zároló felület jelenjen meg, különben villog.
+                if (Settings.canDrawOverlays(this)) {
+                    showFullScreenBlockOverlay(reasonText, isDeviceLock = true)
+                } else {
+                    launchLockOverlay(reasonText, null)
+                }
             }
             cancelPendingDeviceLock()
             val lockTask = Runnable {
-                if (PolicyRepository.currentPolicy.isDeviceBlockedNow() != null) {
+                if (
+                    PolicyRepository.currentPolicy.isDeviceBlockedNow() != null &&
+                    !PolicyRepository.isCallActive(this)
+                ) {
                     DeviceAdminReceiver.lockScreenNow(this)
                 }
             }
@@ -1018,47 +1077,6 @@ class RemoteSyncService : Service() {
         pendingDeviceLockRunnable = null
     }
 
-    private fun postLockNotification(reason: String) {
-        if (!canPostNotifications()) return
-        runCatching {
-            val channelId = "gyerekzar_warnings"
-            val nm = getSystemService(NotificationManager::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        channelId,
-                        "GyerekZár időkorlát figyelmeztetések",
-                        NotificationManager.IMPORTANCE_HIGH
-                    ).apply {
-                        enableVibration(true)
-                    }
-                )
-            }
-            val openIntent = Intent(this, LockOverlayActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra("BLOCK_REASON", reason)
-            }
-            val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            val pi = PendingIntent.getActivity(this, LOCK_NOTIFICATION_ID, openIntent, piFlags)
-            val notif = NotificationCompat.Builder(this, channelId)
-                .setContentTitle("GyerekZár — Zárolva")
-                .setContentText(reason)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(reason))
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setColor(Color.parseColor("#DC2626"))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setContentIntent(pi)
-                .setAutoCancel(true)
-                .build()
-            nm.notify(LOCK_NOTIFICATION_ID, notif)
-        }
-    }
-
     private fun cancelLockNotification() {
         runCatching {
             getSystemService(NotificationManager::class.java).cancel(LOCK_NOTIFICATION_ID)
@@ -1073,11 +1091,12 @@ class RemoteSyncService : Service() {
 
         val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
-        val totalRemaining = policy.dailyLimitMinutes - policy.usedTodayMinutes
+        val todayLimit = policy.effectiveDailyLimitMinutes()
+        val totalRemaining = todayLimit - policy.usedTodayMinutes
         if (totalRemaining > 5) {
             shownWarningsToday.remove("\$dayKey:total:5")
             shownWarningsToday.remove("\$dayKey:total:1")
-        } else if (policy.dailyLimitMinutes > 0 && totalRemaining in 1..5) {
+        } else if (todayLimit > 0 && totalRemaining in 1..5) {
             val bucket = if (totalRemaining == 1) 1 else 5
             val key = "\$dayKey:total:\$bucket"
             if (shownWarningsToday.add(key)) {
@@ -1117,11 +1136,13 @@ class RemoteSyncService : Service() {
     }
 
     private fun showWarningAlert(message: String, @Suppress("UNUSED_PARAMETER") forceNotification: Boolean = false) {
+        // Csak EGY figyelmeztetés jelenjen meg: ha van overlay engedély, a piros csík elég.
+        // Értesítést csak akkor küldünk, ha a piros csíkot nem tudjuk kirajzolni.
         if (Settings.canDrawOverlays(this)) {
             showTopWarningBanner(message)
+            return
         }
         if (canPostNotifications()) {
-            // Also post a heads-up notification so strict OEM skins never swallow the warning
             postWarningNotification(message)
         }
     }
@@ -1233,6 +1254,7 @@ class RemoteSyncService : Service() {
 
     private fun showFullScreenBlockOverlay(reason: String, isDeviceLock: Boolean) {
         if (!Settings.canDrawOverlays(this) || PolicyRepository.mainActivityVisible) return
+        if (PolicyRepository.isCallActive(this)) return
         mainHandler.post {
             runCatching {
                 val existing = activeBlockOverlay
@@ -1314,22 +1336,8 @@ class RemoteSyncService : Service() {
                         ).apply { bottomMargin = (12 * density).toInt() })
                     }
 
-                    val pinBtn = Button(this).apply {
-                        text = "Szülői belépés (PIN)"
-                        setTextColor(Color.parseColor("#CBD5E1"))
-                        setBackgroundColor(Color.TRANSPARENT)
-                        setOnClickListener {
-                            removeBlockOverlayNow()
-                            val open = Intent(this@RemoteSyncService, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            }
-                            runCatching { startActivity(open) }
-                        }
-                    }
-                    root.addView(pinBtn, LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ))
+                    // Szándékosan nincs "Szülői belépés (PIN)" gomb a zároló képernyőn:
+                    // a gyerek ne is próbálkozhasson. A szülő a GyerekZár appból lép be.
 
                     val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -1421,6 +1429,7 @@ class RemoteSyncService : Service() {
     }
 
     private fun checkForegroundBlockNow(policy: ParentalPolicy) {
+        if (PolicyRepository.isCallActive(this)) return
         val fgPkg = detectForegroundPackage() ?: return
         val reason = policy.isPackageBlocked(fgPkg) ?: return
         val now = System.currentTimeMillis()
@@ -1431,10 +1440,14 @@ class RemoteSyncService : Service() {
     }
 
     private fun triggerBlockEnforcement(reason: String, blockedPkg: String?) {
+        if (PolicyRepository.isCallActive(this)) return
         val isDeviceLock = PolicyRepository.currentPolicy.isDeviceBlockedNow() != null
         if (!PolicyRepository.mainActivityVisible) {
             showFullScreenBlockOverlay(reason, isDeviceLock = isDeviceLock)
         }
+        // Ha a teljes képernyős zárolás már kint van, NE nyomkodjuk újra a HOME gombot
+        // és ne indítsuk újra a zároló képernyőt - ettől villogott a háttér.
+        if (activeBlockOverlay != null) return
         val acc = AppBlockerAccessibilityService.instance
         if (acc != null) {
             acc.kickToHomeAndLock(reason, blockedPkg)
@@ -2292,7 +2305,7 @@ fun GyerekZarHomeScreen(
                     val syncTimeStr = if (lastSyncMs > 0L) timeFmt.format(Date(lastSyncMs)) else "még nem volt"
                     if (policyState.deviceId.isNotBlank()) {
                         Text(
-                            "✓ Kapcsolódva: \${policyState.deviceName} · Limit: \${policyState.dailyLimitMinutes}p · Utolsó szinkron: \$syncTimeStr",
+                            "✓ Kapcsolódva: \${policyState.deviceName} · Limit: \${policyState.effectiveDailyLimitMinutes()}p · Utolsó szinkron: \$syncTimeStr",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium
                         )
@@ -2542,6 +2555,14 @@ class LockOverlayActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         renderOverlay(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Hívás közben a zároló képernyő tűnjön el, hogy a telefon használható legyen.
+        if (PolicyRepository.isCallActive(this)) {
+            finish()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
