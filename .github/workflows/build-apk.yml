@@ -9,6 +9,24 @@ permissions:
   contents: write
 
 jobs:
+  # Gyors ellenorzes: lefordul-e a szuloi oldal, es elindul-e a szerver kodja.
+  # Igy nem a Vercel telepitesekor derul ki, ha valami elirodott.
+  check-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --include=dev
+      - name: Build parent web app
+        run: npm run build
+      - name: Smoke test the serverless entry point
+        env:
+          VERCEL: '1'
+        run: node --experimental-strip-types -e "import('./api/index.ts').then(m => { if (typeof m.default !== 'function') { throw new Error('Az api/index.ts nem Express alkalmazast exportal.'); } console.log('OK: a szerver kodja betoltodott.'); })"
+
   build-apk:
     runs-on: ubuntu-latest
     steps:

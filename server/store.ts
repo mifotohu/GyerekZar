@@ -46,8 +46,8 @@ export const remoteStorageEnabled = Boolean(REMOTE_BASE_URL && REMOTE_KEY);
 
 let remoteReady = false;
 let remoteBackupTimer: ReturnType<typeof setTimeout> | null = null;
-let remoteBackupRunning = false;
-let remoteBackupAgain = false;
+let remoteWriteChain: Promise<void> = Promise.resolve();
+let remoteDirty = false;
 
 function remoteHeaders(): Record<string, string> {
   return {
@@ -57,13 +57,7 @@ function remoteHeaders(): Record<string, string> {
   };
 }
 
-async function pushRemoteState(): Promise<void> {
-  if (!remoteStorageEnabled) return;
-  if (remoteBackupRunning) {
-    remoteBackupAgain = true;
-    return;
-  }
-  remoteBackupRunning = true;
+async function writeRemoteStateNow(): Promise<void> {
   try {
     const res = await fetch(`${REMOTE_BASE_URL}/rest/v1/${REMOTE_TABLE}`, {
       method: 'POST',
@@ -80,17 +74,20 @@ async function pushRemoteState(): Promise<void> {
     }
   } catch (err) {
     console.error('Felhős mentés hiba:', err instanceof Error ? err.message : err);
-  } finally {
-    remoteBackupRunning = false;
-    if (remoteBackupAgain) {
-      remoteBackupAgain = false;
-      scheduleRemoteBackup();
-    }
   }
+}
+
+/** A mentések egymás után futnak, hogy ne írják felül egymást. */
+function pushRemoteState(): Promise<void> {
+  if (!remoteStorageEnabled) return Promise.resolve();
+  remoteDirty = false;
+  remoteWriteChain = remoteWriteChain.catch(() => {}).then(() => writeRemoteStateNow());
+  return remoteWriteChain;
 }
 
 function scheduleRemoteBackup(): void {
   if (!remoteStorageEnabled || !remoteReady) return;
+  remoteDirty = true;
   if (remoteBackupTimer) return;
   remoteBackupTimer = setTimeout(() => {
     remoteBackupTimer = null;
@@ -99,12 +96,41 @@ function scheduleRemoteBackup(): void {
 }
 
 /**
+ * Megvárja, amíg a legutóbbi módosítás tényleg kiírásra kerül a felhőbe.
+ * Szerver nélküli (Vercel) környezetben ez kötelező a válasz elküldése előtt,
+ * mert a függvény a válasz után bármikor leállhat.
+ */
+export async function flushRemoteState(): Promise<void> {
+  if (!remoteStorageEnabled) return;
+  if (remoteBackupTimer) {
+    clearTimeout(remoteBackupTimer);
+    remoteBackupTimer = null;
+  }
+  if (remoteDirty) {
+    await pushRemoteState();
+  } else {
+    await remoteWriteChain.catch(() => {});
+  }
+}
+
+/**
+ * Újratölti az állapotot a felhőből. Szerver nélküli környezetben minden
+ * kérés előtt lefut, mert két párhuzamos példány másképp láthatná az adatokat.
+ */
+export async function refreshStateFromRemote(): Promise<void> {
+  if (!remoteStorageEnabled) return;
+  await remoteWriteChain.catch(() => {});
+  await restoreStateFromRemote({ quiet: true });
+}
+
+/**
  * Induláskor visszatölti az állapotot a felhős adatbázisból.
  * A szerver ezt megvárja, mielőtt fogadni kezdi a kéréseket.
  */
-export async function restoreStateFromRemote(): Promise<
-  'restored' | 'seeded' | 'disabled' | 'failed'
-> {
+export async function restoreStateFromRemote(
+  options?: { quiet?: boolean }
+): Promise<'restored' | 'seeded' | 'disabled' | 'failed'> {
+  const quiet = options?.quiet === true;
   if (!remoteStorageEnabled) {
     remoteReady = true;
     return 'disabled';
@@ -125,27 +151,29 @@ export async function restoreStateFromRemote(): Promise<
     const remote = rows?.[0]?.data;
 
     if (remote && Array.isArray(remote.devices) && remote.devices.length > 0) {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-      fs.writeFileSync(STATE_FILE, JSON.stringify(remote, null, 2), 'utf-8');
-      const reloaded = loadState();
-      state.pinHash = reloaded.pinHash;
-      state.parent = reloaded.parent;
-      state.apkDownloadUrl = reloaded.apkDownloadUrl;
-      state.sessionSecret = reloaded.sessionSecret;
-      state.lastUsageDate = reloaded.lastUsageDate;
-      state.devices = reloaded.devices;
+      const devices = remote.devices as ChildDevice[];
+      mergeCatalogIntoDevices(devices);
+      state.pinHash = remote.pinHash ?? null;
+      state.parent = remote.parent ?? null;
+      state.apkDownloadUrl = remote.apkDownloadUrl ?? null;
+      state.sessionSecret = remote.sessionSecret;
+      state.lastUsageDate = remote.lastUsageDate;
+      state.devices = devices;
       remoteReady = true;
-      console.log(
-        `Beállítások visszatöltve a felhős tárolóból (${state.devices.length} készülék).`
-      );
+      remoteDirty = false;
+      if (!quiet) {
+        console.log(
+          `Beállítások visszatöltve a felhős tárolóból (${state.devices.length} készülék).`
+        );
+      }
       return 'restored';
     }
 
     remoteReady = true;
     await pushRemoteState();
-    console.log('Felhős tároló feltöltve a jelenlegi beállításokkal.');
+    if (!quiet) {
+      console.log('Felhős tároló feltöltve a jelenlegi beállításokkal.');
+    }
     return 'seeded';
   } catch (err) {
     console.error('Felhős betöltés hiba:', err instanceof Error ? err.message : err);
@@ -490,11 +518,25 @@ function loadState(): StoredState {
   }
 }
 
+let localWriteWarned = false;
+
 function saveState(next: StoredState): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  // Szerver nélküli környezetben (Vercel) a fájlrendszer csak olvasható, ezért
+  // a helyi mentés hibája nem állíthatja meg a szervert: ott a felhős tároló ment.
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(STATE_FILE, JSON.stringify(next, null, 2), 'utf-8');
+  } catch (err) {
+    if (!localWriteWarned) {
+      localWriteWarned = true;
+      console.warn(
+        `Helyi mentés nem lehetséges (${err instanceof Error ? err.message : err}).` +
+          (remoteStorageEnabled ? ' A felhős tároló aktív, ez rendben van.' : '')
+      );
+    }
   }
-  fs.writeFileSync(STATE_FILE, JSON.stringify(next, null, 2), 'utf-8');
   scheduleRemoteBackup();
 }
 

@@ -20,7 +20,9 @@ import {
   isEnvPinActive,
   isPinConfigured,
   pairChildDeviceByCode,
+  flushRemoteState,
   recordChildHeartbeat,
+  refreshStateFromRemote,
   remoteStorageEnabled,
   resetDailyUsageCounters,
   restoreStateFromRemote,
@@ -56,6 +58,36 @@ function resolvePort(): number {
 const PORT = resolvePort();
 const app = express();
 app.use(express.json({ limit: '1mb' }));
+
+/**
+ * Szerver nélküli (Vercel) környezetben nincs folyamatosan futó szerver:
+ * minden kérést másik példány is kiszolgálhat, és a példány a válasz után
+ * bármikor leállhat. Ezért minden API-kérés előtt frissítünk a felhős
+ * tárolóból, és minden módosítás után megvárjuk a felhős mentést.
+ */
+const IS_SERVERLESS = Boolean(process.env.VERCEL);
+
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  if (!IS_SERVERLESS || !remoteStorageEnabled) {
+    next();
+    return;
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const sendJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      void flushRemoteState()
+        .catch(() => undefined)
+        .then(() => sendJson(body));
+      return res;
+    }) as typeof res.json;
+  }
+  refreshStateFromRemote()
+    .catch(() => undefined)
+    .then(() => {
+      expireLocksIfNeeded();
+      next();
+    });
+});
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
@@ -134,11 +166,13 @@ wss.on('connection', (socket) => {
   sendSnapshotToSocket(socket, 'policy:init');
 });
 
-setInterval(() => {
-  if (expireLocksIfNeeded()) {
-    broadcastFamilyUpdate();
-  }
-}, 5000);
+if (!IS_SERVERLESS) {
+  setInterval(() => {
+    if (expireLocksIfNeeded()) {
+      broadcastFamilyUpdate();
+    }
+  }, 5000);
+}
 
 function extractBearerToken(req: Request): string | undefined {
   const authHeader = req.headers.authorization;
@@ -623,7 +657,14 @@ self.addEventListener('activate', async () => {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Szerver indítási hiba:', err);
-  process.exit(1);
-});
+// Szerver nélküli környezetben (Vercel) nem indítunk saját szervert: ott a
+// platform hívja meg az Express alkalmazást kérésenként.
+if (!IS_SERVERLESS) {
+  startServer().catch((err) => {
+    console.error('Szerver indítási hiba:', err);
+    process.exit(1);
+  });
+}
+
+export { app };
+export default app;

@@ -1,109 +1,119 @@
-# Szülői oldal futtatása a GitHubról (Render)
+# Szülői oldal futtatása GitHubról (Vercel + Supabase)
 
-Cél: a szülői oldal is innen, a GitHub-projektből fusson. Így minden
-feltöltés (Push) után **automatikusan frissül a szülői oldal is**, nem kell
-többé kézzel publikálni, és nem csúszik szét a telefonos app meg a weboldal.
+Cél: a szülői oldal is a GitHub-projektből fusson. Így minden feltöltés (Push)
+után **automatikusan frissül a szülői oldal is**, és nem csúszik szét a telefonos
+app meg a weboldal.
 
-A lépések egyszeriek. Utána már csak a GitHub Desktopban kell a **Push origin**.
-
----
-
-## 1. Tartós tároló (Supabase tábla) — hogy ne vesszenek el a beállítások
-
-Az ingyenes tárhelyeken a szerver „memóriája” újraindításkor kiürül. Ezért a
-beállításokat (párosítás, PIN, szabályok, limitek) egy adatbázisba is mentjük.
-
-1. Nyisd meg a Supabase projektedet → bal oldalt **SQL Editor** → **New query**.
-2. Másold be és futtasd (**Run**):
-
-```sql
-create table if not exists public.gyerekzar_state (
-  id text primary key,
-  data jsonb not null,
-  updated_at timestamptz not null default now()
-);
-
-alter table public.gyerekzar_state enable row level security;
-```
-
-3. Ezután **Project Settings → API**, és jegyezd fel két adatot:
-   - **Project URL** (pl. `https://abcdefgh.supabase.co`)
-   - **service_role** kulcs (a hosszú titkos kulcs — ez csak a szerverhez kell,
-     soha ne kerüljön ki weboldalra vagy a telefonra)
-
-> A tábla jogosultsága (RLS) úgy van beállítva, hogy csak a szerver titkos
-> kulcsával lehessen írni/olvasni, kívülről senki nem fér hozzá.
+A felállás: **GitHub** (kód) → **Vercel** (a szülői oldal futtatása) →
+**Supabase** (a beállítások tárolása). Az APK-t továbbra is a GitHub Actions
+fordítja, és a GitHub Releases-ből töltődik le.
 
 ---
 
-## 2. Tárhely (Render) — a szülői oldal futtatása
+## 1. Supabase — kész, nincs vele dolgod
 
-1. Regisztrálj/lépj be: https://render.com (GitHub-fiókkal is megy).
-2. **New + → Blueprint** → válaszd ki a **mifotohu/GyerekZar** projektet.
-   (A projektben lévő `render.yaml` fájlból magától kitölti a beállításokat.)
-3. Amit be kell írni (a többi magától kitöltődik):
+Létrehoztam a **„gyerekzar"** nevű Supabase projektet és benne a
+`gyerekzar_state` táblát. A tábla jogosultsága (RLS) úgy van beállítva, hogy
+csak a szerver titkos kulcsával lehessen írni/olvasni, kívülről senki.
 
-   | Mező | Érték |
+Amire szükséged lesz a 2. lépésnél:
+
+| Mező | Érték |
+|---|---|
+| `SUPABASE_URL` | `https://joepjwfakfkbjslxwrpf.supabase.co` |
+| `SUPABASE_SERVICE_KEY` | a **service_role** kulcs — Supabase → gyerekzar projekt → **Project Settings → API Keys** |
+
+> A service_role kulcs titkos: csak a Vercel beállításai közé kerüljön. Soha ne
+> tedd weboldalra, az APK-ba, vagy nyilvános helyre.
+
+A GTA6-projektet ehhez szüneteltettem (az ingyenes csomagon 2 aktív projekt
+lehet). Bármikor visszaállítható a Supabase felületén.
+
+---
+
+## 2. Vercel — a szülői oldal
+
+1. Lépj be: https://vercel.com (GitHub-fiókkal).
+2. **Add New… → Project** → importáld a **mifotohu/GyerekZar** projektet.
+3. A beállításokat a projektben lévő `vercel.json` adja, neked csak az
+   **Environment Variables** részt kell kitöltened:
+
+   | Név | Érték |
    |---|---|
    | `PARENT_PIN` | a szülői belépéshez használt 4–8 számjegyű PIN |
-   | `SUPABASE_URL` | az 1. pontban feljegyzett Project URL |
-   | `SUPABASE_SERVICE_KEY` | az 1. pontban feljegyzett service_role kulcs |
-   | `APP_URL` | egyelőre hagyd üresen (a 4. pontban töltjük ki) |
+   | `SUPABASE_URL` | `https://joepjwfakfkbjslxwrpf.supabase.co` |
+   | `SUPABASE_SERVICE_KEY` | a service_role kulcs az 1. pontból |
+   | `PUBLIC_APK_URL` | `https://github.com/mifotohu/GyerekZar/releases/latest/download/gyerekzar.apk` |
 
-4. **Apply / Create** — az első telepítés 3–5 perc.
+4. **Deploy**. Az első telepítés 2–4 perc.
 
 ---
 
 ## 3. Ellenőrzés
 
-A kapott cím (pl. `https://gyerekzar.onrender.com`) megnyitása után:
+A kapott címen (pl. `https://gyerekzar.vercel.app`):
 
-- a szülői oldalnak be kell töltődnie,
-- a `https://<a te címed>/api/android/version` oldalon a **legfrissebb
-  verziószámnak** kell szerepelnie (`"versionName":"1.5"` vagy újabb).
+- a szülői oldalnak be kell töltődnie, és be kell tudnod lépni a PIN-nel,
+- a `https://<a te címed>/api/android/version` oldalon a **legfrissebb**
+  verziószámnak kell szerepelnie (`"versionName":"1.6"` vagy újabb).
 
 ---
 
-## 4. A cím beállítása
+## 4. Saját domain (mifoto.hu)
 
-1. Renderen a szolgáltatás **Environment** fülén az `APP_URL` értéke legyen a
-   saját címed (pl. `https://gyerekzar.onrender.com`), majd mentés.
-   Ez kell ahhoz, hogy a telepítési útmutató és a QR/link jól működjön.
-2. A gyerek telefonján a GyerekZár appban: **Szervercím módosítása** → írd be
-   az új címet.
-3. A szülői oldalon vedd fel a gyereket/készüléket, és a kapott **6 jegyű
-   párosító kóddal** párosítsd újra a telefont.
+A Vercelen **aldomaint** érdemes használni, pl. `gyerekzar.mifoto.hu`:
+
+1. Vercel → a projekt → **Settings → Domains** → add hozzá: `gyerekzar.mifoto.hu`.
+2. A domain szolgáltatódnál vedd fel a Vercel által kiírt **CNAME** rekordot
+   (általában: `gyerekzar` → `cname.vercel-dns.com`).
+3. A régi `mifoto.hu/gyerekzar` oldalt érdemes átirányítani az új címre, hogy ne
+   maradjon két, egymásnak ellentmondó verzió.
+
+> Miért aldomain? A `mifoto.hu/gyerekzar` egy *útvonal* a jelenlegi tárhelyeden —
+> azt csak a mostani szolgáltatód tudná a Vercelre továbbküldeni. Az aldomain
+> egyetlen DNS-bejegyzés, és azonnal működik.
+
+---
+
+## 5. A szervercím beégetése (fontos!)
+
+Amint megvan a végleges cím (a `.vercel.app` vagy az aldomain), **szólj nekem**:
+
+- beírom a `.github/workflows/build-apk.yml` fájlba (egy sor),
+- és ugyanabban a csomagban **kiveszem a telefonos appból a „Szervercím
+  módosítása" mezőt**, ahogy kérted.
+
+Addig a telefonon kézzel kell beírni az új címet (GyerekZár → Szervercím
+módosítása), majd a szülői oldalon kapott **6 jegyű kóddal** újrapárosítani.
 
 > Az új szerver üres beállításokkal indul, ezért egyszer újra kell párosítani.
-> Ez az utolsó alkalom: innentől a Supabase megőrzi az adatokat.
-
-4. **Szólj nekem az új címről**, és beégetem az APK-ba is — így az ezután
-   készülő telepítőknél már nem kell kézzel beírni a szervercímet.
+> Innentől a Supabase megőrzi az adatokat.
 
 ---
 
-## 5. Innentől a napi menet
+## 6. Innentől a napi menet
 
 1. Én módosítom a kódot és emelem a verziószámot.
 2. Te a GitHub Desktopban megnyomod a **Push origin** gombot.
-3. Ettől **magától** elindul:
-   - a telefonos APK fordítása (GitHub Actions),
-   - és a szülői oldal frissítése (Render).
+3. Ettől magától elindul az APK fordítása (GitHub Actions) **és** a szülői oldal
+   frissítése (Vercel).
 4. A gyerek telefonján: GyerekZár → **Frissítés ellenőrzése** → telepítés
    felülírással.
 
 ---
 
-## Amit tudni érdemes (őszintén)
+## Amit őszintén tudnod kell
 
-- **Az ingyenes Render-csomag „elalszik”**, ha 15 percig nincs forgalma.
-  Amíg a gyerek telefonja be van kapcsolva, 5 másodpercenként kérdezi a
-  szervert, így ébren marad. Alvás után az első kérés ~1 perc, addig a távoli
-  zárolás késhet. A telefon ettől függetlenül **offline is zárol** (a
-  szabályokat helyben tárolja).
-- Az ingyenes csomag havi óraszáma épp elég egy folyamatosan futó
-  szolgáltatásra, de ha több szolgáltatást is indítasz ugyanazon a fiókon,
-  elfogyhat.
-- Ha az AI Studióban is hozzányúlsz a projekthez és onnan publikálsz, az
-  **felülírhatja** a GitHubon lévő változtatásokat. Ha ez a GitHubos út
-  beválik, érdemes a továbbiakban csak innen dolgozni.
+- **A Vercel nem tud folyamatos kapcsolatot (WebSocket) tartani.** Emiatt a
+  szülői oldal és a telefon mostantól **rendszeres lekérdezéssel** frissül:
+  a parancsok (zárolás/feloldás) néhány másodperc alatt érnek célba, nem
+  azonnal. Cserébe nincs „elalvó" szerver, mint a Rendernél.
+- **Kevesebb hálózati kérés:** a telefon mostantól kikapcsolt képernyőnél
+  percenként (nem 5 másodpercenként) kérdezi a szervert. Ez azért kell, hogy
+  beleférjünk a Vercel ingyenes keretébe. A napi limit és az app-tiltás
+  **offline is működik**, mert a telefon helyben tárolja a szabályokat.
+- **A kódot helyben nem tudom lefordítani** (nincs ezen a gépen Node), így az
+  első Vercel-telepítésnél kiderülhet valami apróság. Ha a Vercel naplójában
+  hibát látsz, másold be nekem, és javítom.
+- Ha az **AI Studióban** is hozzányúlsz a projekthez és onnan publikálsz, az
+  felülírhatja a GitHubon lévő javításokat. Érdemes mostantól csak innen dolgozni.

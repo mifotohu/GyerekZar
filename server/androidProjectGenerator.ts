@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 11,
-  versionName: '1.5',
+  versionCode: 12,
+  versionName: '1.6',
   notes:
-    'Telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'Takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -1472,8 +1472,24 @@ class RemoteSyncService : Service() {
     private fun startPolicyPollLoop() {
         scope.launch {
             while (isActive) {
-                fetchPolicyOnce()
-                delay(5_000)
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                if (pm.isInteractive) {
+                    // Bekapcsolt képernyőnél sűrűn kérdezünk, hogy a szülői
+                    // parancs (zárolás/feloldás) pár másodpercen belül megérkezzen.
+                    fetchPolicyOnce()
+                    delay(5_000)
+                } else {
+                    // Kikapcsolt képernyőnél nincs mit tiltani, ezért ritkábban
+                    // kérdezünk, de 5 másodpercenként figyeljük a felébredést.
+                    var waitedMs = 0L
+                    while (isActive && waitedMs < 60_000L) {
+                        delay(5_000)
+                        waitedMs += 5_000L
+                        val pmNow = getSystemService(Context.POWER_SERVICE) as PowerManager
+                        if (pmNow.isInteractive) break
+                    }
+                    fetchPolicyOnce()
+                }
             }
         }
     }

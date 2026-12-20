@@ -1,0 +1,23 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm install --include=dev && npm run build",
+  "outputDirectory": "dist",
+  "framework": null,
+  "build": {
+    "env": {
+      "DATA_DIR": "/tmp/gyerekzar"
+    }
+  },
+  "env": {
+    "DATA_DIR": "/tmp/gyerekzar"
+  },
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 15
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

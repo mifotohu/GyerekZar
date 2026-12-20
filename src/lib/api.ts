@@ -304,6 +304,41 @@ export function connectPolicySocket(
   let active = true;
   let ws: WebSocket | null = null;
   let retryTimer: number | null = null;
+  let pollTimer: number | null = null;
+  let wsEverOpen = false;
+  let wsFailures = 0;
+
+  /**
+   * Tartalék lekérdezés. Szerver nélküli tárhelyen (Vercel) nincs WebSocket,
+   * ezért az oldal rendszeres lekérdezéssel frissül.
+   */
+  const pollOnce = async () => {
+    if (!active) return;
+    try {
+      if (auth.token) {
+        const snapshot = await fetchFamilyState(auth.token);
+        onSnapshot(snapshot);
+      } else if (auth.pairingCode) {
+        const device = await fetchSingleDeviceApi({ pairingCode: auth.pairingCode });
+        onSnapshot({
+          parent: null,
+          devices: [device],
+          serverTime: new Date().toISOString(),
+        } as FamilyPolicySnapshot);
+      }
+      onStatusChange?.(true);
+    } catch {
+      onStatusChange?.(false);
+    }
+  };
+
+  const startPolling = () => {
+    if (pollTimer !== null) return;
+    void pollOnce();
+    pollTimer = window.setInterval(() => {
+      if (!wsEverOpen) void pollOnce();
+    }, 5000);
+  };
 
   const connect = () => {
     if (!active) return;
@@ -311,6 +346,8 @@ export function connectPolicySocket(
     ws = new WebSocket(`${proto}//${window.location.host}/ws?${params.toString()}`);
 
     ws.onopen = () => {
+      wsEverOpen = true;
+      wsFailures = 0;
       onStatusChange?.(true);
     };
 
@@ -329,10 +366,15 @@ export function connectPolicySocket(
     };
 
     ws.onclose = () => {
-      onStatusChange?.(false);
-      if (active) {
+      if (!active) return;
+      wsEverOpen = false;
+      wsFailures += 1;
+      // Ha a WebSocket nem érhető el (szerver nélküli tárhely), 3 próba után
+      // végleg a lekérdezésre váltunk, és nem terheljük tovább a hálózatot.
+      if (wsFailures <= 3) {
         retryTimer = window.setTimeout(connect, 3000);
       }
+      void pollOnce();
     };
 
     ws.onerror = () => {
@@ -340,12 +382,16 @@ export function connectPolicySocket(
     };
   };
 
+  startPolling();
   connect();
 
   return () => {
     active = false;
     if (retryTimer !== null) {
       window.clearTimeout(retryTimer);
+    }
+    if (pollTimer !== null) {
+      window.clearInterval(pollTimer);
     }
     ws?.close();
   };
