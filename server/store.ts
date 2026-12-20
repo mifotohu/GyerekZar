@@ -1,4 +1,4 @@
-﻿import crypto from 'node:crypto';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -25,6 +25,134 @@ const DATA_DIR = process.env.DATA_DIR?.trim()
   ? path.resolve(process.env.DATA_DIR.trim())
   : path.resolve(process.cwd(), '.data');
 const STATE_FILE = path.join(DATA_DIR, 'gyerekzar-state.json');
+
+/* --------------------------------------------------------------------------
+ * Tartós tárolás felhős adatbázisban (opcionális)
+ *
+ * Az ingyenes tárhelyeken (Render, Koyeb stb.) a szerver fájlrendszere minden
+ * újraindításkor kiürül - ilyenkor elveszne a párosítás, a PIN és minden
+ * szabály. Ezért ha meg van adva a SUPABASE_URL és a SUPABASE_SERVICE_KEY,
+ * a teljes állapotot egy adatbázistáblába is elmentjük, és induláskor onnan
+ * töltjük vissza. Ha nincs megadva, minden ugyanúgy működik, mint eddig
+ * (csak helyi fájlba ment).
+ * ------------------------------------------------------------------------ */
+
+const REMOTE_BASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+const REMOTE_KEY = (process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_KEY || '').trim();
+const REMOTE_TABLE = (process.env.SUPABASE_STATE_TABLE || 'gyerekzar_state').trim();
+const REMOTE_ROW_ID = (process.env.SUPABASE_STATE_ROW || 'main').trim();
+
+export const remoteStorageEnabled = Boolean(REMOTE_BASE_URL && REMOTE_KEY);
+
+let remoteReady = false;
+let remoteBackupTimer: ReturnType<typeof setTimeout> | null = null;
+let remoteBackupRunning = false;
+let remoteBackupAgain = false;
+
+function remoteHeaders(): Record<string, string> {
+  return {
+    apikey: REMOTE_KEY,
+    Authorization: `Bearer ${REMOTE_KEY}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+async function pushRemoteState(): Promise<void> {
+  if (!remoteStorageEnabled) return;
+  if (remoteBackupRunning) {
+    remoteBackupAgain = true;
+    return;
+  }
+  remoteBackupRunning = true;
+  try {
+    const res = await fetch(`${REMOTE_BASE_URL}/rest/v1/${REMOTE_TABLE}`, {
+      method: 'POST',
+      headers: {
+        ...remoteHeaders(),
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([{ id: REMOTE_ROW_ID, data: state }]),
+    });
+    if (!res.ok) {
+      console.error(
+        `Felhős mentés sikertelen (HTTP ${res.status}): ${(await res.text()).slice(0, 300)}`
+      );
+    }
+  } catch (err) {
+    console.error('Felhős mentés hiba:', err instanceof Error ? err.message : err);
+  } finally {
+    remoteBackupRunning = false;
+    if (remoteBackupAgain) {
+      remoteBackupAgain = false;
+      scheduleRemoteBackup();
+    }
+  }
+}
+
+function scheduleRemoteBackup(): void {
+  if (!remoteStorageEnabled || !remoteReady) return;
+  if (remoteBackupTimer) return;
+  remoteBackupTimer = setTimeout(() => {
+    remoteBackupTimer = null;
+    void pushRemoteState();
+  }, 1500);
+}
+
+/**
+ * Induláskor visszatölti az állapotot a felhős adatbázisból.
+ * A szerver ezt megvárja, mielőtt fogadni kezdi a kéréseket.
+ */
+export async function restoreStateFromRemote(): Promise<
+  'restored' | 'seeded' | 'disabled' | 'failed'
+> {
+  if (!remoteStorageEnabled) {
+    remoteReady = true;
+    return 'disabled';
+  }
+  try {
+    const url =
+      `${REMOTE_BASE_URL}/rest/v1/${REMOTE_TABLE}` +
+      `?id=eq.${encodeURIComponent(REMOTE_ROW_ID)}&select=data&limit=1`;
+    const res = await fetch(url, { headers: remoteHeaders() });
+    if (!res.ok) {
+      console.error(
+        `Felhős betöltés sikertelen (HTTP ${res.status}): ${(await res.text()).slice(0, 300)}`
+      );
+      remoteReady = true;
+      return 'failed';
+    }
+    const rows = (await res.json()) as Array<{ data?: Partial<StoredState> }>;
+    const remote = rows?.[0]?.data;
+
+    if (remote && Array.isArray(remote.devices) && remote.devices.length > 0) {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      fs.writeFileSync(STATE_FILE, JSON.stringify(remote, null, 2), 'utf-8');
+      const reloaded = loadState();
+      state.pinHash = reloaded.pinHash;
+      state.parent = reloaded.parent;
+      state.apkDownloadUrl = reloaded.apkDownloadUrl;
+      state.sessionSecret = reloaded.sessionSecret;
+      state.lastUsageDate = reloaded.lastUsageDate;
+      state.devices = reloaded.devices;
+      remoteReady = true;
+      console.log(
+        `Beállítások visszatöltve a felhős tárolóból (${state.devices.length} készülék).`
+      );
+      return 'restored';
+    }
+
+    remoteReady = true;
+    await pushRemoteState();
+    console.log('Felhős tároló feltöltve a jelenlegi beállításokkal.');
+    return 'seeded';
+  } catch (err) {
+    console.error('Felhős betöltés hiba:', err instanceof Error ? err.message : err);
+    remoteReady = true;
+    return 'failed';
+  }
+}
 
 interface DefaultAppTemplate {
   packageName: string;
@@ -367,9 +495,12 @@ function saveState(next: StoredState): void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   fs.writeFileSync(STATE_FILE, JSON.stringify(next, null, 2), 'utf-8');
+  scheduleRemoteBackup();
 }
 
 const state: StoredState = loadState();
+
+
 
 function getSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();

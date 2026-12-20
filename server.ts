@@ -21,7 +21,9 @@ import {
   isPinConfigured,
   pairChildDeviceByCode,
   recordChildHeartbeat,
+  remoteStorageEnabled,
   resetDailyUsageCounters,
+  restoreStateFromRemote,
   setRemoteLockForDevice,
   setupInitialParentAndPin,
   updateAppRuleForDevice,
@@ -562,6 +564,15 @@ app.get('/api/android-project.zip', async (req: Request, res: Response) => {
 });
 
 async function startServer(): Promise<void> {
+  // Beállítások visszatöltése a felhős tárolóból, mielőtt kéréseket fogadnánk.
+  if (remoteStorageEnabled) {
+    await restoreStateFromRemote();
+  } else {
+    console.log(
+      'Felhős tároló nincs beállítva (SUPABASE_URL / SUPABASE_SERVICE_KEY) - a beállítások csak helyi fájlba mentődnek.'
+    );
+  }
+
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
