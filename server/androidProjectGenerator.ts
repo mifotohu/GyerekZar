@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 8,
-  versionName: '1.7.0',
+  versionCode: 9,
+  versionName: '0.5',
   notes:
-    'Valódi teljes képernyős zárolási üzenet (képernyőzár felett is), garantált alkalmazásblokkoló fedőréteg időkorlát lejáratakor, pontosabb előtér-felismerés és élő állapotjelző.',
+    'Új verziószámozás (0.5-től, +0.5 lépésekben), halkabb háttér-értesítés (rejtett ikon a felső sávban), teljes képernyős zárolási üzenet és garantált alkalmazásblokkoló.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -161,6 +161,13 @@ dependencies {
       language: 'properties',
       description: 'Kódtömörítési szabályok kiadási APK-hoz',
       content: `-keep class hu.gyerekzar.parental.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
 `,
     },
     {
@@ -892,20 +899,26 @@ class RemoteSyncService : Service() {
     }
 
     private fun startForegroundNotification() {
-        val channelId = "gyerekzar_sync"
+        val channelId = "gyerekzar_sync_quiet"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "GyerekZár Védelem",
-                NotificationManager.IMPORTANCE_LOW
-            )
+                "Háttérszolgáltatás (halkan)",
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                setShowBadge(false)
+                enableLights(false)
+                enableVibration(false)
+            }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
         val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("GyerekZár aktív")
-            .setContentText("Szülői felügyelet és szűrés fut.")
+            .setContentTitle("GyerekZár")
+            .setContentText("Szinkronizálás aktív")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .setShowWhen(false)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -1040,7 +1053,7 @@ class RemoteSyncService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentIntent(pi)
-                .setOngoing(true)
+                .setAutoCancel(true)
                 .build()
             nm.notify(LOCK_NOTIFICATION_ID, notif)
         }
@@ -2414,12 +2427,12 @@ fun GyerekZarHomeScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "3. Alkalmazás frissítése (v\${BuildConfig.VERSION_NAME})",
+                        "3. Alkalmazás frissítése (telepített: v\${BuildConfig.VERSION_NAME})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "A biztonságosabb telepítés érdekében a frissítés a telefon böngészőjén keresztül töltődik le. Ha a Google figyelmeztetést mutat: További részletek → Telepítés mindenképp. Ha csomagütközést ír: egyszer töröld a régi appot.",
+                        "Elérhető verzió: v\${remoteVersionName ?: BuildConfig.VERSION_NAME}. A frissítés a böngészőből töltődik le — koppints a letöltött gyerekzar.apk fájlra a Letöltések mappában. Ha a Google figyelmeztet: További részletek → Telepítés mindenképp.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

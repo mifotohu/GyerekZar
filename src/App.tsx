@@ -194,7 +194,7 @@ export default function App() {
   const resolvedServerUrl = (authStatus.serverUrl || window.location.origin).replace(/\/+$/, '');
   const isPrivateDevHost = resolvedServerUrl.includes('ais-dev-');
   const latestApkVersionCode = authStatus.latestApkVersionCode ?? 0;
-  const latestApkVersionName = authStatus.latestApkVersionName || '1.4.0';
+  const latestApkVersionName = authStatus.latestApkVersionName || '0.5';
   const outdatedDevices = family.devices.filter(
     (d) =>
       d.paired &&
