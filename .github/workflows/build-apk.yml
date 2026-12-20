@@ -35,16 +35,59 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - name: Cache Android debug signing key
+      - name: Restore previous debug signing key (for signature continuity)
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: gyerekzar-debug-keystore-v1
+      - name: Ensure permanent signing key exists in the repository
+        id: signing
+        run: |
+          set -e
+          mkdir -p signing
+          if [ -f signing/gyerekzar.jks ]; then
+            echo "Permanent signing key already present in repository."
+            echo "committed=false" >> "$GITHUB_OUTPUT"
+          else
+            if [ -f ~/.android/debug.keystore ]; then
+              echo "Reusing the previously cached debug keystore so already installed apps can still update."
+              cp ~/.android/debug.keystore signing/gyerekzar.jks
+            else
+              echo "No cached keystore found - generating a brand new permanent signing key."
+              keytool -genkeypair \
+                -keystore signing/gyerekzar.jks \
+                -storetype JKS \
+                -storepass android \
+                -keypass android \
+                -alias androiddebugkey \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=GyerekZar, OU=GyerekZar, O=GyerekZar, L=Budapest, C=HU"
+            fi
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add signing/gyerekzar.jks
+            git commit -m "Allando alairo kulcs rogzitese a frissitesekhez [skip ci]"
+            git push
+            echo "committed=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build gyerekzar.apk
         working-directory: android-dist
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/signing/gyerekzar.jks
+          KEYSTORE_PASSWORD: android
+          KEY_ALIAS: androiddebugkey
+          KEY_PASSWORD: android
         run: |
           gradle assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk ../gyerekzar.apk
+      - name: Show APK signature fingerprint
+        run: |
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -name apksigner -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs gyerekzar.apk || true
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: GyerekZar-APK

@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 9,
-  versionName: '0.5',
+  versionCode: 10,
+  versionName: '1.0',
   notes:
-    'Új verziószámozás (0.5-től, +0.5 lépésekben), halkabb háttér-értesítés (rejtett ikon a felső sávban), teljes képernyős zárolási üzenet és garantált alkalmazásblokkoló.',
+    'Állandó aláíró kulcs: mostantól a frissítés a meglévő alkalmazás fölé telepszik, nem kell eltávolítani. A PIN, a párosítás és az engedélyek megmaradnak.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
