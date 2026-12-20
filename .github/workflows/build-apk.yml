@@ -56,7 +56,7 @@ jobs:
         # A szuloi szerver cime, amit az APK-ba beegetunk. Ha a szuloi oldal
         # mashova koltozik, CSAK ezt az egy sort kell atirni.
         env:
-          GYEREKZAR_SERVER_URL: https://gyerekzar.ai.studio
+          GYEREKZAR_SERVER_URL: https://gyerekzar.vercel.app
         run: node --experimental-strip-types scripts/export-android-project.ts
       - uses: actions/setup-java@v4
         with:

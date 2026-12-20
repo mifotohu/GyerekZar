@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 12,
-  versionName: '1.6',
+  versionCode: 13,
+  versionName: '1.7',
   notes:
-    'Takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'A szülői szerver címe be van égetve az appba, a készüléken nem módosítható. Javított ékezetes megjelenítés. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -511,19 +511,8 @@ object PolicyRepository {
         }.getOrNull()
     }
 
-    fun getServerHttpUrl(context: Context): String {
-        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_SERVER_URL, null)
-            ?.trim()
-        if (!saved.isNullOrBlank()) {
-            val normalized = normalizeServerOrigin(saved)
-            val isStale = normalized != null && (
-                normalized.contains("onrender.com") ||
-                    normalized.contains("ais-dev-") ||
-                    normalized.contains("example")
-            )
-            if (normalized != null && !isStale) return normalized
-        }
+    fun getServerHttpUrl(@Suppress("UNUSED_PARAMETER") context: Context): String {
+        // A szulői szerver cime az APK-ba van egetve, a keszuleken nem modosithato.
         return normalizeServerOrigin(BuildConfig.SERVER_HTTP_URL) ?: BuildConfig.SERVER_HTTP_URL.trimEnd('/')
     }
 
@@ -2296,18 +2285,6 @@ fun GyerekZarHomeScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    TextButton(onClick = { showServerEdit = !showServerEdit }) {
-                        Text(if (showServerEdit) "Szervercím elrejtése" else "Szervercím módosítása")
-                    }
-                    if (showServerEdit) {
-                        OutlinedTextField(
-                            value = serverUrl,
-                            onValueChange = { serverUrl = it },
-                            label = { Text("Szülői szerver címe") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
 
                     if (statusMsg != null) {
                         Text(statusMsg!!, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
