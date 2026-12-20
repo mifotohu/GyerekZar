@@ -19,7 +19,24 @@ jobs:
         with:
           node-version: '22'
       - name: Install dependencies
-        run: npm install --include=dev
+        run: |
+          # Ha a telepites elbukik, a hiba utolso reszet jelzesként is kiirjuk,
+          # mert a naplo csak bejelentkezve olvashato. Egyben kiprobaljuk a
+          # legvalószinubb megoldast is, hogy egy korben kiderüljön a javitas.
+          set +e
+          npm install --include=dev > /tmp/npm-install.log 2>&1
+          if [ $? -eq 0 ]; then
+            echo "A telepites rendben lefutott."
+            exit 0
+          fi
+          echo "::error title=npm install hiba::$(tail -c 1200 /tmp/npm-install.log | tr '\n\r' '  ')"
+          npm install --include=dev --legacy-peer-deps > /tmp/npm-legacy.log 2>&1
+          if [ $? -eq 0 ]; then
+            echo "::error title=lehetseges megoldas::A --legacy-peer-deps kapcsoloval a telepites sikerult."
+          else
+            echo "::error title=legacy-peer-deps is hibas::$(tail -c 1200 /tmp/npm-legacy.log | tr '\n\r' '  ')"
+          fi
+          exit 1
       - name: Build parent web app
         run: npm run build
       - name: Smoke test the serverless entry point
