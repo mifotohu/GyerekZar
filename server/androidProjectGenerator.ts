@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 13,
-  versionName: '1.7',
+  versionCode: 14,
+  versionName: '1.8',
   notes:
-    'A szülői szerver címe be van égetve az appba, a készüléken nem módosítható. Javított ékezetes megjelenítés. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'Megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -445,13 +445,43 @@ object PolicyRepository {
     }
 
     /** Aktív (csörgő vagy folyamatban lévő) hívás - ilyenkor semmit nem zárolunk. */
+    @Volatile
+    var lastForegroundPackage: String? = null
+
+    private val CALL_APP_HINTS = listOf(
+        "whatsapp", "messenger", "viber", "telegram", "signal",
+        "skype", "zoom", "teams", "meet", "duo", "dialer", "incallui", "phone"
+    )
+
+    fun audioModeName(context: Context): String {
+        return runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            when (am.mode) {
+                android.media.AudioManager.MODE_NORMAL -> "NORMAL"
+                android.media.AudioManager.MODE_IN_CALL -> "IN_CALL"
+                android.media.AudioManager.MODE_IN_COMMUNICATION -> "IN_COMM"
+                android.media.AudioManager.MODE_RINGTONE -> "RINGTONE"
+                else -> "egyeb(\${am.mode})"
+            }
+        }.getOrDefault("?")
+    }
+
     fun isCallActive(context: Context): Boolean {
         return runCatching {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            val mode = am.mode
-            mode == android.media.AudioManager.MODE_IN_CALL ||
-                mode == android.media.AudioManager.MODE_IN_COMMUNICATION ||
-                mode == android.media.AudioManager.MODE_RINGTONE
+            when (am.mode) {
+                // Valodi telefonhivas (es a csorges): ilyenkor semmit nem zarolunk.
+                android.media.AudioManager.MODE_IN_CALL,
+                android.media.AudioManager.MODE_RINGTONE -> true
+                // Internetes hivas. Csak akkor szamit hivasnak, ha tenyleg hivasra
+                // kepes app van eloterben. Nelkule egy "beragadt" hangmod (zenelejatszo,
+                // hangasszisztens) az egesz zarolast kikapcsolna.
+                android.media.AudioManager.MODE_IN_COMMUNICATION -> {
+                    val fg = lastForegroundPackage?.lowercase()?.trim().orEmpty()
+                    fg.isNotEmpty() && CALL_APP_HINTS.any { fg.contains(it) }
+                }
+                else -> false
+            }
         }.getOrDefault(false)
     }
 
@@ -796,6 +826,9 @@ class AppBlockerAccessibilityService : AccessibilityService() {
             rootPkg
         }
         if (pkg.isEmpty() || PolicyRepository.isIgnoredForegroundPackage(pkg)) return
+
+        // A hívásfelismeréshez tudnunk kell, mi van épp előtérben.
+        PolicyRepository.lastForegroundPackage = pkg
 
         // Hívás közben (bejövő csörgés is) nem avatkozunk be, hogy lehessen telefonálni.
         if (PolicyRepository.isCallActive(this)) return
@@ -1246,7 +1279,7 @@ class RemoteSyncService : Service() {
         if (PolicyRepository.isCallActive(this)) return
         mainHandler.post {
             runCatching {
-                val existing = activeBlockOverlay
+                val existing = activeBlockOverlay?.takeIf { it.isAttachedToWindow }
                 if (existing != null && activeBlockIsDeviceLock == isDeviceLock) {
                     activeBlockReasonView?.text = reason
                 } else {
@@ -1434,9 +1467,9 @@ class RemoteSyncService : Service() {
         if (!PolicyRepository.mainActivityVisible) {
             showFullScreenBlockOverlay(reason, isDeviceLock = isDeviceLock)
         }
-        // Ha a teljes képernyős zárolás már kint van, NE nyomkodjuk újra a HOME gombot
-        // és ne indítsuk újra a zároló képernyőt - ettől villogott a háttér.
-        if (activeBlockOverlay != null) return
+        // Ha a teljes képernyős zárolás már KINT VAN (tényleg a képernyőn), NE nyomkodjuk
+        // újra a HOME gombot és ne indítsuk újra a zároló képernyőt - ettől villogott.
+        if (activeBlockOverlay?.isAttachedToWindow == true) return
         val acc = AppBlockerAccessibilityService.instance
         if (acc != null) {
             acc.kickToHomeAndLock(reason, blockedPkg)
@@ -1621,6 +1654,7 @@ class RemoteSyncService : Service() {
         val accPkg = PolicyRepository.activeForegroundPackage
         if (!accPkg.isNullOrBlank() && !PolicyRepository.isIgnoredForegroundPackage(accPkg)) {
             lastKnownForegroundPkg = accPkg
+            PolicyRepository.lastForegroundPackage = accPkg
             return accPkg
         }
         if (!hasUsageStatsPermission()) {
@@ -1969,6 +2003,17 @@ fun GyerekZarHomeScreen(
     var policyState by remember { mutableStateOf(PolicyRepository.currentPolicy) }
     var lastSyncMs by remember { mutableStateOf(PolicyRepository.lastSyncTimestampMs) }
     var perms by remember { mutableStateOf(checkPermissions(context)) }
+    var diagText by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            diagText = "hangmód: " + PolicyRepository.audioModeName(context) +
+                " · hívásnak látszik: " + (if (PolicyRepository.isCallActive(context)) "IGEN" else "nem") +
+                " · zárolás most: " + (PolicyRepository.currentPolicy.isDeviceBlockedNow() ?: "nincs") +
+                " · előtér: " + (PolicyRepository.lastForegroundPackage ?: "-")
+            kotlinx.coroutines.delay(2000)
+        }
+    }
 
     var checkingUpdate by remember { mutableStateOf(false) }
     var remoteVersionCode by remember { mutableStateOf<Int?>(null) }
@@ -2282,6 +2327,12 @@ fun GyerekZarHomeScreen(
 
                     Text(
                         "Aktív szerver: \$serverUrl",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Text(
+                        "Diagnosztika - \$diagText",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
