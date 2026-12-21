@@ -18,6 +18,7 @@ import {
   connectPolicySocket,
   fetchAuthStatus,
   fetchFamilyState,
+  setUnauthorizedHandler,
   triggerRemoteLockApi,
 } from './lib/api';
 import { PinAuthGate } from './components/PinAuthGate';
@@ -78,6 +79,15 @@ export default function App() {
       // Ignore storage errors
     }
   };
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      persistToken(null);
+      setFamily(null);
+      setActionError('A szülői munkamenet lejárt. Jelentkezzen be újra a PIN-kóddal.');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
     let active = true;

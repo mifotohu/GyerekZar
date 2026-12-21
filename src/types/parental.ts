@@ -84,6 +84,8 @@ export interface AuthStatusResponse {
   apkDownloadUrl?: string | null;
   latestApkVersionCode?: number;
   latestApkVersionName?: string;
+  /** false: a szerveren nincs WebSocket (Vercel), a böngésző lekérdezéssel frissít. */
+  realtime?: boolean;
 }
 
 export interface AndroidFileEntry {

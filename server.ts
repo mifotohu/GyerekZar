@@ -236,6 +236,8 @@ app.get('/api/auth/status', (req: Request, res: Response) => {
   res.json({
     pinConfigured: isPinConfigured(),
     usingEnvOverride: isEnvPinActive(),
+    // Vercelen nincs WebSocket: a böngésző ne próbálkozzon vele feleslegesen.
+    realtime: !IS_SERVERLESS,
     authenticated: verifySessionToken(token),
     parent: getParentProfile(),
     serverUrl: resolvePublicServerUrl(req),

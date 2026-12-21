@@ -7,6 +7,17 @@ import type {
   FamilyPolicySnapshot,
 } from '../types/parental';
 
+let onUnauthorized: (() => void) | null = null;
+
+/**
+ * Ha a szerver 401-et ad (lejárt vagy érvénytelen munkamenet), az alkalmazás
+ * azonnal kiléptet és a PIN-képernyőt mutatja, ahelyett hogy üres adatokkal
+ * és végtelen hibákkal próbálkozna tovább.
+ */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
 async function requestJson<T>(
   url: string,
   options: RequestInit = {},
@@ -21,14 +32,27 @@ async function requestJson<T>(
   }
   const res = await fetch(url, { ...options, headers });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (res.status === 401 && token) {
+    onUnauthorized?.();
+    throw new Error('A szülői munkamenet lejárt. Jelentkezzen be újra a PIN-kóddal.');
+  }
   if (!res.ok) {
     throw new Error(data.error || `Szerverhiba (${res.status})`);
   }
   return data;
 }
 
+let realtimeSupported: boolean | null = null;
+
 export function fetchAuthStatus(token: string | null): Promise<AuthStatusResponse> {
-  return requestJson<AuthStatusResponse>('/api/auth/status', { method: 'GET' }, token);
+  return requestJson<AuthStatusResponse>('/api/auth/status', { method: 'GET' }, token).then(
+    (status) => {
+      if (typeof status.realtime === 'boolean') {
+        realtimeSupported = status.realtime;
+      }
+      return status;
+    }
+  );
 }
 
 export function setupInitialPinApi(payload: {
@@ -383,7 +407,13 @@ export function connectPolicySocket(
   };
 
   startPolling();
-  connect();
+  // Ahol a szerver nem tud WebSocketet (Vercel), ne is próbálkozzunk vele:
+  // a lekérdezés enélkül is frissen tartja az oldalt.
+  if (realtimeSupported !== false) {
+    connect();
+  } else {
+    onStatusChange?.(true);
+  }
 
   return () => {
     active = false;

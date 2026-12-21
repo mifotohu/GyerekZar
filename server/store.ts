@@ -682,7 +682,8 @@ export function createSessionToken(): string {
     JSON.stringify({
       role: 'parent',
       iat: Date.now(),
-      exp: Date.now() + 12 * 60 * 60 * 1000,
+      // 30 nap: a szülői oldalt ne kelljen naponta újra PIN-nel megnyitni.
+      exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
     })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
