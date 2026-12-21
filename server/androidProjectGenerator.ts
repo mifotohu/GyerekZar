@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 16,
-  versionName: '2.0',
+  versionCode: 17,
+  versionName: '2.1',
   notes:
-    'Őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'Frissítés egy koppintással: az app maga tölti le és indítja a telepítést, böngésző nélkül. Korábbról: őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -186,6 +186,8 @@ dependencies {
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Az app maga tudja elinditani a sajat frissitesenek telepiteset (bongeszo nelkul). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -247,6 +249,16 @@ dependencies {
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="\${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_file_paths" />
+        </provider>
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
@@ -284,6 +296,16 @@ dependencies {
         <force-lock />
     </uses-policies>
 </device-admin>
+`,
+    },
+    {
+      path: 'app/src/main/res/xml/update_file_paths.xml',
+      language: 'xml',
+      description: 'FileProvider útvonal a letöltött frissítéshez (saját telepítő indításához)',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>
 `,
     },
     {
@@ -2081,7 +2103,9 @@ fun GyerekZarHomeScreen(
     var remoteApkUrl by remember { mutableStateOf<String?>(null) }
     var updateNotes by remember { mutableStateOf<String?>(null) }
     var updateStatusMsg by remember { mutableStateOf<String?>(null) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
 
+    /** Vésztartalék: ha a beépített telepítés nem megy, böngészőben nyitjuk meg. */
     fun openApkInBrowser(apkUrl: String) {
         val cleanApkUrl = apkUrl.trim()
         if (!cleanApkUrl.startsWith("http://") && !cleanApkUrl.startsWith("https://")) {
@@ -2096,6 +2120,86 @@ fun GyerekZarHomeScreen(
             updateStatusMsg = "Megnyitva a böngészőben! Letöltés után koppints a gyerekzar.apk fájlra a telepítéshez."
         }.onFailure { err ->
             updateStatusMsg = "Nem sikerült megnyitni a böngészőt: \${err.message ?: "Ismeretlen hiba"}"
+        }
+    }
+
+    /**
+     * Az app maga tölti le az új verziót és indítja a rendszer telepítőjét.
+     * Így a böngésző és a Letöltések mappa kimarad, és nem a Chrome-nak,
+     * hanem egyszer a GyerekZárnak kell engedélyt adni a telepítésre.
+     */
+    suspend fun downloadAndInstallUpdate(apkUrl: String) {
+        val cleanApkUrl = apkUrl.trim()
+        if (!cleanApkUrl.startsWith("http://") && !cleanApkUrl.startsWith("https://")) {
+            updateStatusMsg = "Nincs érvényes APK letöltési link beállítva a szerveren."
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            updateStatusMsg =
+                "Engedélyezd a GyerekZárnak az alkalmazások telepítését (most megnyitom a beállítást), utána nyomd meg újra a gombot."
+            runCatching {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + context.packageName)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+
+        downloadingUpdate = true
+        updateStatusMsg = "Frissítés letöltése..."
+        val fileResult = withContext(Dispatchers.IO) {
+            runCatching {
+                // Nagyobb fajl: hosszabb turelmi ido, mint a sima lekerdezeseknel.
+                val downloadClient = httpClient.newBuilder()
+                    .readTimeout(120, TimeUnit.SECONDS)
+                    .callTimeout(10, TimeUnit.MINUTES)
+                    .build()
+                val req = Request.Builder().url(cleanApkUrl).get().build()
+                downloadClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("Letöltés sikertelen (HTTP \${resp.code}).")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("Üres válasz érkezett.")
+                    val dir = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
+                    val outFile = java.io.File(dir, "gyerekzar-update.apk")
+                    if (outFile.exists()) outFile.delete()
+                    body.byteStream().use { input ->
+                        java.io.FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                    }
+                    if (outFile.length() < 200_000L) {
+                        throw IllegalStateException("A letöltött fájl hibásnak tűnik.")
+                    }
+                    outFile
+                }
+            }
+        }
+        downloadingUpdate = false
+
+        fileResult.onSuccess { file ->
+            runCatching {
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    context.packageName + ".updates",
+                    file
+                )
+                val install = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(install)
+                updateStatusMsg = "A telepítő elindult — koppints a Telepítés gombra. A beállítások megmaradnak."
+            }.onFailure { err ->
+                updateStatusMsg =
+                    "A telepítő nem indult el (\${err.message ?: "ismeretlen hiba"}). Próbáld a böngészős letöltést."
+            }
+        }.onFailure { err ->
+            updateStatusMsg = "Letöltés sikertelen: \${err.message ?: "hálózati hiba"}"
         }
     }
 
@@ -2291,15 +2395,22 @@ fun GyerekZarHomeScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Töltsd le a frissítést böngészőben — a PIN, a párosítás és az engedélyek megmaradnak (ha aláírási ütközést ír, egyszer töröld a régi appot).",
+                        "Egy koppintás: az app letölti és elindítja a telepítést. A PIN, a párosítás és az engedélyek megmaradnak.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(
-                        onClick = { openApkInBrowser(remoteApkUrl!!) },
-                        enabled = !checkingUpdate,
+                        onClick = { scope.launch { downloadAndInstallUpdate(remoteApkUrl!!) } },
+                        enabled = !checkingUpdate && !downloadingUpdate,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Frissítés letöltése böngészőben")
+                        Text(if (downloadingUpdate) "Letöltés..." else "Frissítés letöltése és telepítése")
+                    }
+                    TextButton(
+                        onClick = { openApkInBrowser(remoteApkUrl!!) },
+                        enabled = !downloadingUpdate,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Ha nem megy: letöltés böngészőben")
                     }
                 }
             }
@@ -2549,7 +2660,7 @@ fun GyerekZarHomeScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Elérhető verzió: v\${remoteVersionName ?: BuildConfig.VERSION_NAME}. A frissítés a böngészőből töltődik le — koppints a letöltött gyerekzar.apk fájlra a Letöltések mappában. Ha a Google figyelmeztet: További részletek → Telepítés mindenképp.",
+                        "Elérhető verzió: v\${remoteVersionName ?: BuildConfig.VERSION_NAME}. A frissítést az app tölti le és indítja el — böngésző nélkül. Elsőre engedélyt kér az alkalmazások telepítésére; ha a Google figyelmeztet: További részletek → Telepítés mindenképp.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2562,11 +2673,18 @@ fun GyerekZarHomeScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Button(
-                            onClick = { openApkInBrowser(remoteApkUrl!!) },
-                            enabled = !checkingUpdate,
+                            onClick = { scope.launch { downloadAndInstallUpdate(remoteApkUrl!!) } },
+                            enabled = !checkingUpdate && !downloadingUpdate,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Frissítés letöltése böngészőben")
+                            Text(if (downloadingUpdate) "Letöltés..." else "Frissítés letöltése és telepítése")
+                        }
+                        TextButton(
+                            onClick = { openApkInBrowser(remoteApkUrl!!) },
+                            enabled = !downloadingUpdate,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Ha nem megy: letöltés böngészőben")
                         }
                     } else if (hasNewerVersion && remoteApkUrl == null) {
                         Text(
@@ -2586,10 +2704,10 @@ fun GyerekZarHomeScreen(
                         }
                         if (!hasNewerVersion && remoteApkUrl != null) {
                             OutlinedButton(
-                                onClick = { openApkInBrowser(remoteApkUrl!!) },
-                                enabled = !checkingUpdate
+                                onClick = { scope.launch { downloadAndInstallUpdate(remoteApkUrl!!) } },
+                                enabled = !checkingUpdate && !downloadingUpdate
                             ) {
-                                Text("Letöltés")
+                                Text(if (downloadingUpdate) "Letöltés..." else "Újratelepítés")
                             }
                         }
                     }
