@@ -478,6 +478,8 @@ app.put('/api/devices/:deviceId/rules', requireParentAuth, (req: Request, res: R
     usedScreenTimeTodayMinutes: req.body?.usedScreenTimeTodayMinutes,
     weekendLimitEnabled: req.body?.weekendLimitEnabled,
     weekendDailyScreenTimeLimitMinutes: req.body?.weekendDailyScreenTimeLimitMinutes,
+    emergencyContacts: req.body?.emergencyContacts,
+    allowDialerWhenLocked: req.body?.allowDialerWhenLocked,
     bedtimeEnabled: req.body?.bedtimeEnabled,
     bedtimeStart: req.body?.bedtimeStart,
     bedtimeEnd: req.body?.bedtimeEnd,

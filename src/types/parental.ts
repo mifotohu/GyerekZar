@@ -29,6 +29,15 @@ export interface ScheduleRule {
   /** Külön napi keret szombatra és vasárnapra. */
   weekendLimitEnabled?: boolean;
   weekendDailyScreenTimeLimitMinutes?: number;
+  /** Zárolás alatt is hívható számok (legfeljebb 3), gombként a zárolóképernyőn. */
+  emergencyContacts?: EmergencyContact[];
+  /** Ha igaz, zárolás alatt a telefonáló alkalmazás szabadon használható. */
+  allowDialerWhenLocked?: boolean;
+}
+
+export interface EmergencyContact {
+  label: string;
+  phone: string;
 }
 
 export interface RemoteLockState {

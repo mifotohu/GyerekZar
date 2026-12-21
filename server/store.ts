@@ -840,6 +840,8 @@ export function addChildDevice(input: {
       usedScreenTimeTodayMinutes: 0,
       weekendLimitEnabled: false,
       weekendDailyScreenTimeLimitMinutes: limit,
+      emergencyContacts: [],
+      allowDialerWhenLocked: false,
     },
     remoteLock: {
       isLocked: false,
@@ -1030,6 +1032,8 @@ export function updateScheduleForDevice(
     bedtimeEnd?: string;
     defaultLockDurationMinutes?: number;
     lockReason?: string;
+    emergencyContacts?: Array<{ label?: unknown; phone?: unknown }>;
+    allowDialerWhenLocked?: boolean;
   }
 ): FamilyPolicySnapshot | null {
   const device = state.devices.find((d) => d.id === deviceId);
@@ -1073,6 +1077,22 @@ export function updateScheduleForDevice(
   }
   if (typeof input.bedtimeEnabled === 'boolean') {
     device.schedule.bedtimeEnabled = input.bedtimeEnabled;
+  }
+  if (typeof input.allowDialerWhenLocked === 'boolean') {
+    device.schedule.allowDialerWhenLocked = input.allowDialerWhenLocked;
+  }
+  if (Array.isArray(input.emergencyContacts)) {
+    device.schedule.emergencyContacts = input.emergencyContacts
+      .map((entry) => ({
+        label: typeof entry?.label === 'string' ? entry.label.trim().slice(0, 16) : '',
+        // Csak a tárcsázható karaktereket tartjuk meg.
+        phone:
+          typeof entry?.phone === 'string'
+            ? entry.phone.replace(/[^\d+*#]/g, '').slice(0, 20)
+            : '',
+      }))
+      .filter((entry) => entry.label.length > 0 && entry.phone.length >= 3)
+      .slice(0, 3);
   }
   const timeRe = /^([01]\d|2[0-3]):([0-5]\d)$/;
   if (typeof input.bedtimeStart === 'string' && timeRe.test(input.bedtimeStart)) {

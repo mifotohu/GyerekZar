@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 17,
-  versionName: '2.1',
+  versionCode: 18,
+  versionName: '2.2',
   notes:
-    'Frissítés egy koppintással: az app maga tölti le és indítja a telepítést, böngésző nélkül. Korábbról: őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'Zárolás alatt is lehet telefonálni: a szülő által megadott számok gombként jelennek meg a zárolóképernyőn, és engedélyezhető a telefonáló alkalmazás is. A zárolóképernyő mostantól a teljes kijelzőt fedi (tableten sem marad rés alul). Korábbról: frissítés egy koppintással: az app maga tölti le és indítja a telepítést, böngésző nélkül. Korábbról: őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -343,6 +343,12 @@ data class AppRuleItem(
     val usedMinutesToday: Int
 )
 
+/** Zárolás alatt is hívható szám, gombként a zárolóképernyőn. */
+data class EmergencyContactItem(
+    val label: String,
+    val phone: String
+)
+
 data class ParentalPolicy(
     val deviceId: String = "",
     val deviceName: String = "Nincs párosítva",
@@ -358,6 +364,8 @@ data class ParentalPolicy(
     val bedtimeEnabled: Boolean = true,
     val bedtimeStart: String = "21:00",
     val bedtimeEnd: String = "07:00",
+    val emergencyContacts: List<EmergencyContactItem> = emptyList(),
+    val allowDialerWhenLocked: Boolean = false,
     val apps: List<AppRuleItem> = emptyList()
 ) {
     /** A mai napra érvényes keret: hétvégén a külön hétvégi keret, ha be van kapcsolva. */
@@ -490,6 +498,33 @@ object PolicyRepository {
                 else -> "egyeb(\${am.mode})"
             }
         }.getOrDefault("?")
+    }
+
+    /** Hívásindítás utáni türelmi idő: ennyi ideig nem zárolunk vissza. */
+    @Volatile
+    var callGraceUntilMs: Long = 0L
+
+    fun startCallGrace(seconds: Int = 90) {
+        callGraceUntilMs = System.currentTimeMillis() + seconds * 1000L
+    }
+
+    /** Telefonáló/névjegy app csomagneve? */
+    fun isDialerPackage(pkg: String?): Boolean {
+        val p = pkg?.lowercase()?.trim().orEmpty()
+        if (p.isEmpty()) return false
+        return p.contains("dialer") || p.contains("incallui") || p.contains("telecom") ||
+            p.contains("contacts") || p.endsWith(".phone") || p.contains("com.android.server.telecom")
+    }
+
+    /**
+     * Ne avatkozzunk be: hívás van, most indítottunk hívást, vagy a szülő engedte
+     * a telefonáló appot zárolás alatt, és épp az van előtérben.
+     */
+    fun isCallExempt(context: Context): Boolean {
+        if (isCallActive(context)) return true
+        if (System.currentTimeMillis() < callGraceUntilMs) return true
+        if (currentPolicy.allowDialerWhenLocked && isDialerPackage(lastForegroundPackage)) return true
+        return false
     }
 
     fun isCallActive(context: Context): Boolean {
@@ -719,6 +754,18 @@ object PolicyRepository {
                 )
             }
         }
+        val contacts = mutableListOf<EmergencyContactItem>()
+        val contactsArr = schedule.optJSONArray("emergencyContacts")
+        if (contactsArr != null) {
+            for (i in 0 until contactsArr.length()) {
+                val item = contactsArr.optJSONObject(i) ?: continue
+                val label = item.optString("label").trim()
+                val phone = item.optString("phone").trim()
+                if (label.isNotEmpty() && phone.length >= 3) {
+                    contacts.add(EmergencyContactItem(label, phone))
+                }
+            }
+        }
         return ParentalPolicy(
             deviceId = root.optString("id", ""),
             deviceName = root.optString("deviceName", "Gyerek telefon"),
@@ -734,6 +781,8 @@ object PolicyRepository {
             bedtimeEnabled = schedule.optBoolean("bedtimeEnabled", true),
             bedtimeStart = schedule.optString("bedtimeStart", "21:00"),
             bedtimeEnd = schedule.optString("bedtimeEnd", "07:00"),
+            emergencyContacts = contacts,
+            allowDialerWhenLocked = schedule.optBoolean("allowDialerWhenLocked", false),
             apps = apps
         )
     }
@@ -857,7 +906,7 @@ class AppBlockerAccessibilityService : AccessibilityService() {
         PolicyRepository.lastForegroundPackage = pkg
 
         // Hívás közben (bejövő csörgés is) nem avatkozunk be, hogy lehessen telefonálni.
-        if (PolicyRepository.isCallActive(this)) return
+        if (PolicyRepository.isCallExempt(this)) return
 
         PolicyRepository.activeForegroundPackage = pkg
         PolicyRepository.activeForegroundUpdatedMs = System.currentTimeMillis()
@@ -1081,7 +1130,7 @@ class RemoteSyncService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
 
         // Telefonálás közben semmit nem zárolunk: a hívás mindig mehet.
-        if (PolicyRepository.isCallActive(this)) {
+        if (PolicyRepository.isCallExempt(this)) {
             cancelPendingDeviceLock()
             removeBlockOverlay()
             return
@@ -1101,7 +1150,7 @@ class RemoteSyncService : Service() {
             val lockTask = Runnable {
                 if (
                     PolicyRepository.currentPolicy.isDeviceBlockedNow() != null &&
-                    !PolicyRepository.isCallActive(this)
+                    !PolicyRepository.isCallExempt(this)
                 ) {
                     DeviceAdminReceiver.lockScreenNow(this)
                 }
@@ -1310,7 +1359,7 @@ class RemoteSyncService : Service() {
 
     private fun showFullScreenBlockOverlay(reason: String, isDeviceLock: Boolean) {
         if (!Settings.canDrawOverlays(this) || PolicyRepository.mainActivityVisible) return
-        if (PolicyRepository.isCallActive(this)) return
+        if (PolicyRepository.isCallExempt(this)) return
         mainHandler.post {
             runCatching {
                 val existing = activeBlockOverlay?.takeIf { it.isAttachedToWindow }
@@ -1369,6 +1418,39 @@ class RemoteSyncService : Service() {
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { bottomMargin = (28 * density).toInt() })
 
+                    // Vészhívó gombok: zárolás alatt is lehessen telefonálni.
+                    val policyNow = PolicyRepository.currentPolicy
+                    for (contact in policyNow.emergencyContacts) {
+                        val callBtn = Button(this).apply {
+                            text = "Hívás: \${contact.label}"
+                            setTextColor(Color.WHITE)
+                            background = GradientDrawable().apply {
+                                setColor(Color.parseColor("#047857"))
+                                cornerRadius = 12 * density
+                            }
+                            setOnClickListener { startEmergencyCall(contact.phone) }
+                        }
+                        root.addView(callBtn, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (10 * density).toInt() })
+                    }
+                    if (policyNow.allowDialerWhenLocked) {
+                        val dialBtn = Button(this).apply {
+                            text = "Telefon megnyitása"
+                            setTextColor(Color.WHITE)
+                            background = GradientDrawable().apply {
+                                setColor(Color.parseColor("#047857"))
+                                cornerRadius = 12 * density
+                            }
+                            setOnClickListener { startEmergencyCall(null) }
+                        }
+                        root.addView(dialBtn, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = (10 * density).toInt() })
+                    }
+
                     if (!isDeviceLock) {
                         val homeBtn = Button(this).apply {
                             text = "Vissza a kezdőképernyőre"
@@ -1405,10 +1487,24 @@ class RemoteSyncService : Service() {
                         WindowManager.LayoutParams.MATCH_PARENT,
                         WindowManager.LayoutParams.MATCH_PARENT,
                         overlayType,
+                        // A zarolokepernyo a TELJES kijelzot fedje: az allapotsav es a
+                        // navigacios sav teruletet is, kulonben alul/felul res marad
+                        // (tableten ez latvanyos volt).
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR or
                             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                         PixelFormat.OPAQUE
-                    )
+                    ).apply {
+                        gravity = Gravity.TOP or Gravity.START
+                        x = 0
+                        y = 0
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            layoutInDisplayCutoutMode =
+                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    }
+                    root.fitsSystemWindows = false
                     wm.addView(root, params)
                     activeBlockOverlay = root
                     activeBlockReasonView = msgView
@@ -1419,6 +1515,23 @@ class RemoteSyncService : Service() {
                 PolicyRepository.lastOverlayError = err.localizedMessage ?: err.javaClass.simpleName
             }
         }
+    }
+
+    /**
+     * Hívás indítása a zárolóképernyőről. A tárcsázót nyitjuk meg a beírt számmal,
+     * és rövid időre felfüggesztjük a zárolást, hogy a hívás létrejöhessen.
+     */
+    private fun startEmergencyCall(phone: String?) {
+        PolicyRepository.startCallGrace(90)
+        cancelPendingDeviceLock()
+        removeBlockOverlayNow()
+        val intent = if (phone.isNullOrBlank()) {
+            Intent(Intent.ACTION_DIAL)
+        } else {
+            Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(phone)))
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(intent) }
     }
 
     private fun removeBlockOverlay() {
@@ -1485,7 +1598,7 @@ class RemoteSyncService : Service() {
     }
 
     private fun checkForegroundBlockNow(policy: ParentalPolicy) {
-        if (PolicyRepository.isCallActive(this)) return
+        if (PolicyRepository.isCallExempt(this)) return
         val fgPkg = detectForegroundPackage() ?: return
         val reason = policy.isPackageBlocked(fgPkg) ?: return
         val now = System.currentTimeMillis()
@@ -1496,7 +1609,7 @@ class RemoteSyncService : Service() {
     }
 
     private fun triggerBlockEnforcement(reason: String, blockedPkg: String?) {
-        if (PolicyRepository.isCallActive(this)) return
+        if (PolicyRepository.isCallExempt(this)) return
         val isDeviceLock = PolicyRepository.currentPolicy.isDeviceBlockedNow() != null
         if (!PolicyRepository.mainActivityVisible) {
             showFullScreenBlockOverlay(reason, isDeviceLock = isDeviceLock)
@@ -2776,13 +2889,21 @@ class LockOverlayActivity : ComponentActivity() {
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Teljes kepernyo: a rendszersavok alatti teruletet is fedje le, ne maradjon res.
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        runCatching {
+            val bars = androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+            bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            bars.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
         renderOverlay(intent)
     }
 
     override fun onResume() {
         super.onResume()
         // Hívás közben a zároló képernyő tűnjön el, hogy a telefon használható legyen.
-        if (PolicyRepository.isCallActive(this)) {
+        if (PolicyRepository.isCallExempt(this)) {
             finish()
         }
     }
@@ -2807,6 +2928,43 @@ class LockOverlayActivity : ComponentActivity() {
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(reason, style = MaterialTheme.typography.bodyLarge)
                         Spacer(modifier = Modifier.height(24.dp))
+
+                        // Vészhívás: zárolás alatt is lehessen telefonálni.
+                        val policyNow = PolicyRepository.currentPolicy
+                        policyNow.emergencyContacts.forEach { contact ->
+                            Button(
+                                onClick = {
+                                    PolicyRepository.startCallGrace(90)
+                                    val dial = Intent(
+                                        Intent.ACTION_DIAL,
+                                        Uri.parse("tel:" + Uri.encode(contact.phone))
+                                    ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+                                    runCatching { startActivity(dial) }
+                                    finish()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Hívás: \${contact.label}")
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                        if (policyNow.allowDialerWhenLocked) {
+                            Button(
+                                onClick = {
+                                    PolicyRepository.startCallGrace(90)
+                                    val dial = Intent(Intent.ACTION_DIAL).apply {
+                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    }
+                                    runCatching { startActivity(dial) }
+                                    finish()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Telefon megnyitása")
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+
                         Button(onClick = {
                             val home = Intent(Intent.ACTION_MAIN).apply {
                                 addCategory(Intent.CATEGORY_HOME)

@@ -171,6 +171,8 @@ export function updateRulesApi(
     dailyScreenTimeLimitMinutes?: number;
     weekendLimitEnabled?: boolean;
     weekendDailyScreenTimeLimitMinutes?: number;
+    emergencyContacts?: Array<{ label: string; phone: string }>;
+    allowDialerWhenLocked?: boolean;
     bedtimeEnabled?: boolean;
     bedtimeStart?: string;
     bedtimeEnd?: string;

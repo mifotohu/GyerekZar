@@ -30,6 +30,23 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
   const [defaultLockMinutes, setDefaultLockMinutes] = useState(
     device.remoteLock.defaultLockDurationMinutes
   );
+  const [allowDialerWhenLocked, setAllowDialerWhenLocked] = useState(
+    device.schedule.allowDialerWhenLocked === true
+  );
+  const [emergencyContacts, setEmergencyContacts] = useState<Array<{ label: string; phone: string }>>(
+    () => {
+      const stored = device.schedule.emergencyContacts ?? [];
+      const rows = stored.map((c) => ({ label: c.label, phone: c.phone }));
+      while (rows.length < 3) rows.push({ label: '', phone: '' });
+      return rows.slice(0, 3);
+    }
+  );
+
+  const updateContact = (index: number, field: 'label' | 'phone', value: string) => {
+    setEmergencyContacts((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, [field]: value } : row))
+    );
+  };
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +64,11 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
     setBedtimeStart(device.schedule.bedtimeStart);
     setBedtimeEnd(device.schedule.bedtimeEnd);
     setDefaultLockMinutes(device.remoteLock.defaultLockDurationMinutes);
+    setAllowDialerWhenLocked(device.schedule.allowDialerWhenLocked === true);
+    const stored = device.schedule.emergencyContacts ?? [];
+    const rows = stored.map((c) => ({ label: c.label, phone: c.phone }));
+    while (rows.length < 3) rows.push({ label: '', phone: '' });
+    setEmergencyContacts(rows.slice(0, 3));
   }, [
     device.id,
     device.childName,
@@ -76,6 +98,10 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
         bedtimeStart,
         bedtimeEnd,
         defaultLockDurationMinutes: defaultLockMinutes,
+        allowDialerWhenLocked,
+        emergencyContacts: emergencyContacts.filter(
+          (c) => c.label.trim().length > 0 && c.phone.trim().length >= 3
+        ),
       });
       onFamilyChange(updated);
       setMessage('A képernyőidő és ütemezési szabályok mentve, szinkronizálva az eszközre.');
@@ -329,6 +355,71 @@ export const ScheduleLimitsPanel: React.FC<ScheduleLimitsPanelProps> = ({
                 className="w-full px-3.5 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg disabled:bg-slate-100"
               />
             </div>
+          </div>
+        </div>
+
+        <div className="border-t border-slate-200 pt-6 space-y-4">
+          <div>
+            <div className="text-sm font-medium text-slate-900">Hívás zárolás alatt</div>
+            <div className="text-xs text-slate-500">
+              Zárolt készüléken a gyerek mindig tud hívást fogadni. Itt állíthatja be, kit tudjon
+              felhívni: a megadott nevek gombként jelennek meg a zárolóképernyőn.
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {emergencyContacts.map((contact, index) => (
+              <div key={index} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                <input
+                  type="text"
+                  value={contact.label}
+                  maxLength={16}
+                  onChange={(e) => updateContact(index, 'label', e.target.value)}
+                  placeholder={index === 0 ? 'Anya' : index === 1 ? 'Apa' : 'Nagyi'}
+                  aria-label={`${index + 1}. gyorshívó neve`}
+                  className="sm:col-span-2 px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+                <input
+                  type="tel"
+                  value={contact.phone}
+                  maxLength={20}
+                  onChange={(e) => updateContact(index, 'phone', e.target.value)}
+                  placeholder="+36301234567"
+                  aria-label={`${index + 1}. gyorshívó telefonszáma`}
+                  className="sm:col-span-3 px-3.5 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg"
+                />
+              </div>
+            ))}
+            <p className="text-xs text-slate-500">
+              Legfeljebb három szám. Névjegy-hozzáférés nem kell hozzá; a szám akkor is működik, ha
+              nincs elmentve a gyerek telefonján.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-sm font-medium text-slate-900">
+                Telefonáló alkalmazás engedélyezése zárolás alatt
+              </div>
+              <div className="text-xs text-slate-500">
+                Bekapcsolva a gyerek zárolás alatt bárkit felhívhat — mást nem tud használni.
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={allowDialerWhenLocked}
+              onClick={() => setAllowDialerWhenLocked((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                allowDialerWhenLocked ? 'bg-blue-700' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  allowDialerWhenLocked ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
           </div>
         </div>
 
