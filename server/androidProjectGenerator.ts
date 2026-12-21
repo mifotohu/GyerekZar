@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 15,
-  versionName: '1.9',
+  versionCode: 16,
+  versionName: '2.0',
   notes:
-    'FONTOS JAVÍTÁS: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'Őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -868,6 +868,7 @@ class AppBlockerAccessibilityService : AccessibilityService() {
       description: 'WebSocket + REST háttérszolgáltatás, előtér-figyelő és használatiidő-szinkron',
       content: `package hu.gyerekzar.parental
 
+import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -948,6 +949,13 @@ class RemoteSyncService : Service() {
         startForegroundWatchdogLoop()
         startUsageTickLoop()
         startUpdateCheckLoop()
+        BootReceiver.scheduleKeepAlive(this, 15 * 60 * 1000L)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // A gyerek "elhuzta" az appot a futo alkalmazasok kozul: azonnal visszajovunk.
+        BootReceiver.scheduleKeepAlive(this, 2_000L)
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -1720,15 +1728,33 @@ class RemoteSyncService : Service() {
 }
 
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        // Ujraindulas UTAN es frissites UTAN is azonnal elinditjuk a szolgaltatast,
-        // kulonben a frissitest koveto leallas utan semmi nem merne az idot es nem zarolna.
-        val action = intent.action
-        val shouldStart = action == Intent.ACTION_BOOT_COMPLETED ||
-            action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
-            action == "android.intent.action.QUICKBOOT_POWERON" ||
-            action == Intent.ACTION_MY_PACKAGE_REPLACED
-        if (shouldStart) {
+    companion object {
+        const val ACTION_KEEPALIVE = "hu.gyerekzar.parental.KEEPALIVE"
+
+        /**
+         * Orszem: ha a rendszer barmiert leallitja a hatterszolgaltatast
+         * (akkumulator-kimeles, app bezarasa, frissites), ez ujra elinditja.
+         */
+        fun scheduleKeepAlive(context: Context, delayMs: Long) {
+            runCatching {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val intent = Intent(context, BootReceiver::class.java).setAction(ACTION_KEEPALIVE)
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val pi = PendingIntent.getBroadcast(context, 4711, intent, flags)
+                val triggerAt = System.currentTimeMillis() + delayMs
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                }
+            }
+        }
+
+        fun startSyncService(context: Context) {
             val svc = Intent(context, RemoteSyncService::class.java)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1737,6 +1763,22 @@ class BootReceiver : BroadcastReceiver() {
                     context.startService(svc)
                 }
             }
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        // Ujraindulas UTAN es frissites UTAN is azonnal elinditjuk a szolgaltatast,
+        // kulonben a frissitest koveto leallas utan semmi nem merne az idot es nem zarolna.
+        val action = intent.action
+        val shouldStart = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == ACTION_KEEPALIVE
+        if (shouldStart) {
+            startSyncService(context)
+            // A kovetkezo ellenorzes mindig be van idozitve.
+            scheduleKeepAlive(context, 15 * 60 * 1000L)
         }
     }
 }
