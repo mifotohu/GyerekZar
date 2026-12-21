@@ -16,10 +16,10 @@ export const ANDROID_APK_VERSION = {
   // FONTOS: a versionName az, amit a felhasználó lát (1.0, 1.1, 1.2 ...),
   // a versionCode viszont CSAK NŐHET, különben az Android nem engedi a frissítést.
   // Új kiadásnál: versionCode +1, versionName +0.1.
-  versionCode: 19,
-  versionName: '1.0',
+  versionCode: 20,
+  versionName: '1.1',
   notes:
-    'Törölt alkalmazás nem kerül vissza a listába. A zárolóképernyő a tableten is a teljes kijelzőt fedi. Új, egyszerűbb verziószámozás. Korábbról: zárolás alatt is lehet telefonálni: a szülő által megadott számok gombként jelennek meg a zárolóképernyőn, és engedélyezhető a telefonáló alkalmazás is. A zárolóképernyő mostantól a teljes kijelzőt fedi (tableten sem marad rés alul). Korábbról: frissítés egy koppintással: az app maga tölti le és indítja a telepítést, böngésző nélkül. Korábbról: őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'Biztonsági javítás: a hívás utáni türelmi idő már csak a telefonálásra szól, a zárolás azonnal visszaáll, ha a gyerek kilép a tárcsázóból, és a kikerült zárolás a képernyőt is újra lezárja. Korábbról: törölt alkalmazás nem kerül vissza a listába. A zárolóképernyő a tableten is a teljes kijelzőt fedi. Új, egyszerűbb verziószámozás. Korábbról: zárolás alatt is lehet telefonálni: a szülő által megadott számok gombként jelennek meg a zárolóképernyőn, és engedélyezhető a telefonáló alkalmazás is. A zárolóképernyő mostantól a teljes kijelzőt fedi (tableten sem marad rés alul). Korábbról: frissítés egy koppintással: az app maga tölti le és indítja a telepítést, böngésző nélkül. Korábbról: őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -507,8 +507,19 @@ object PolicyRepository {
     @Volatile
     var callGraceUntilMs: Long = 0L
 
+    /** Rövid ablak a tárcsázó megnyitására, amíg még nem az van előtérben. */
+    @Volatile
+    var callOpenUntilMs: Long = 0L
+
     fun startCallGrace(seconds: Int = 90) {
-        callGraceUntilMs = System.currentTimeMillis() + seconds * 1000L
+        val now = System.currentTimeMillis()
+        callOpenUntilMs = now + 6_000L
+        callGraceUntilMs = now + seconds * 1000L
+    }
+
+    fun clearCallGrace() {
+        callOpenUntilMs = 0L
+        callGraceUntilMs = 0L
     }
 
     /** Telefonáló/névjegy app csomagneve? */
@@ -525,8 +536,19 @@ object PolicyRepository {
      */
     fun isCallExempt(context: Context): Boolean {
         if (isCallActive(context)) return true
-        if (System.currentTimeMillis() < callGraceUntilMs) return true
-        if (currentPolicy.allowDialerWhenLocked && isDialerPackage(lastForegroundPackage)) return true
+        val now = System.currentTimeMillis()
+        // Pár másodperc, amíg a tárcsázó el tud indulni.
+        if (now < callOpenUntilMs) return true
+        val fg = lastForegroundPackage?.lowercase()?.trim().orEmpty()
+        val fgIsDialer = isDialerPackage(fg)
+        if (now < callGraceUntilMs) {
+            // A türelmi idő CSAK a telefonálásra szól. Ha a gyerek kilép a tárcsázóból
+            // bármi másba, a zárolás azonnal visszaáll.
+            if (fgIsDialer) return true
+            clearCallGrace()
+            return false
+        }
+        if (currentPolicy.allowDialerWhenLocked && fgIsDialer) return true
         return false
     }
 
@@ -1132,6 +1154,16 @@ class RemoteSyncService : Service() {
         val lockedNow = lockReason != null
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
 
+        // FONTOS: előbb frissítjük, mi van előtérben, és csak utána döntünk a
+        // hívás-kivételről. Különben egy régi "tárcsázó" érték örökre nyitva
+        // tarthatná a zárolást.
+        if (pm.isInteractive) {
+            val fgNow = detectForegroundPackage()
+            if (!fgNow.isNullOrBlank()) {
+                PolicyRepository.lastForegroundPackage = fgNow
+            }
+        }
+
         // Telefonálás közben semmit nem zárolunk: a hívás mindig mehet.
         if (PolicyRepository.isCallExempt(this)) {
             cancelPendingDeviceLock()
@@ -1151,6 +1183,7 @@ class RemoteSyncService : Service() {
             }
             cancelPendingDeviceLock()
             val lockTask = Runnable {
+                pendingDeviceLockRunnable = null
                 if (
                     PolicyRepository.currentPolicy.isDeviceBlockedNow() != null &&
                     !PolicyRepository.isCallExempt(this)
@@ -1163,6 +1196,21 @@ class RemoteSyncService : Service() {
         } else if (lockedNow && lastWasLocked) {
             if (pm.isInteractive && !PolicyRepository.mainActivityVisible) {
                 showFullScreenBlockOverlay(lockReason!!, isDeviceLock = true)
+                // Ha a gyerek kikerülte a zárolást (pl. HOME gomb), zárjuk újra a
+                // képernyőt is, ne csak az ablakot tegyük vissza.
+                if (pendingDeviceLockRunnable == null) {
+                    val relock = Runnable {
+                        pendingDeviceLockRunnable = null
+                        if (
+                            PolicyRepository.currentPolicy.isDeviceBlockedNow() != null &&
+                            !PolicyRepository.isCallExempt(this)
+                        ) {
+                            DeviceAdminReceiver.lockScreenNow(this)
+                        }
+                    }
+                    pendingDeviceLockRunnable = relock
+                    mainHandler.postDelayed(relock, 2_500L)
+                }
             }
         } else if (!lockedNow && lastWasLocked) {
             cancelPendingDeviceLock()
@@ -1617,8 +1665,9 @@ class RemoteSyncService : Service() {
     }
 
     private fun checkForegroundBlockNow(policy: ParentalPolicy) {
-        if (PolicyRepository.isCallExempt(this)) return
         val fgPkg = detectForegroundPackage() ?: return
+        PolicyRepository.lastForegroundPackage = fgPkg
+        if (PolicyRepository.isCallExempt(this)) return
         val reason = policy.isPackageBlocked(fgPkg) ?: return
         val now = System.currentTimeMillis()
         if (now - lastWatchdogTriggerMs > 1_200L) {
