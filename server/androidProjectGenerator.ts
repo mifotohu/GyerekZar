@@ -13,10 +13,10 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 14,
-  versionName: '1.8',
+  versionCode: 15,
+  versionName: '1.9',
   notes:
-    'Megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'FONTOS JAVÍTÁS: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -252,6 +252,10 @@ dependencies {
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <!-- Frissites utan az Android leallitja az appot: ez inditja ujra. -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>
@@ -1717,12 +1721,21 @@ class RemoteSyncService : Service() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+        // Ujraindulas UTAN es frissites UTAN is azonnal elinditjuk a szolgaltatast,
+        // kulonben a frissitest koveto leallas utan semmi nem merne az idot es nem zarolna.
+        val action = intent.action
+        val shouldStart = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+        if (shouldStart) {
             val svc = Intent(context, RemoteSyncService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(svc)
-            } else {
-                context.startService(svc)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(svc)
+                } else {
+                    context.startService(svc)
+                }
             }
         }
     }
@@ -2010,7 +2023,12 @@ fun GyerekZarHomeScreen(
             diagText = "hangmód: " + PolicyRepository.audioModeName(context) +
                 " · hívásnak látszik: " + (if (PolicyRepository.isCallActive(context)) "IGEN" else "nem") +
                 " · zárolás most: " + (PolicyRepository.currentPolicy.isDeviceBlockedNow() ?: "nincs") +
-                " · előtér: " + (PolicyRepository.lastForegroundPackage ?: "-")
+                " · előtér: " + (PolicyRepository.lastForegroundPackage ?: "-") +
+                " · szolgáltatás: " + (
+                    if (PolicyRepository.lastSyncTimestampMs > 0L)
+                        "\${(System.currentTimeMillis() - PolicyRepository.lastSyncTimestampMs) / 1000} mp-e jelzett"
+                    else "MÉG NEM JELZETT"
+                )
             kotlinx.coroutines.delay(2000)
         }
     }
