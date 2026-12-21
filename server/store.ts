@@ -446,7 +446,14 @@ function mergeCatalogIntoDevices(devices: ChildDevice[]): boolean {
   let updated = false;
   for (const dev of devices) {
     const existingPkgs = new Set(dev.apps.map((a) => a.packageName));
+    const removedPkgs = new Set(
+      (Array.isArray(dev.removedPackages) ? dev.removedPackages : []).map((p) =>
+        String(p).toLowerCase().trim()
+      )
+    );
     for (const tpl of POPULAR_APPS_CATALOG) {
+      // A szülő által törölt alkalmazást soha nem tesszük vissza.
+      if (removedPkgs.has(tpl.packageName.toLowerCase().trim())) continue;
       if (!existingPkgs.has(tpl.packageName)) {
         const status = dev.id === 'dev-lili' ? tpl.kidStatus : tpl.teenStatus;
         dev.apps.push({
@@ -1184,6 +1191,11 @@ export function addAppRuleForDevice(
     return { ok: false, error: 'Ez az Android csomagnév már szerepel a készülék listájában.' };
   }
 
+  // Ha korábban törölve lett, a kézi hozzáadás feloldja a tiltólistát.
+  if (Array.isArray(device.removedPackages)) {
+    device.removedPackages = device.removedPackages.filter((p) => p !== packageName);
+  }
+
   device.apps.push({
     id: `app-${crypto.randomUUID().slice(0, 8)}`,
     appName,
@@ -1212,6 +1224,14 @@ export function deleteAppRuleForDevice(
   const idx = device.apps.findIndex((a) => a.id === appId);
   if (idx === -1) return null;
   const [removed] = device.apps.splice(idx, 1);
+  // Jegyezzük meg, hogy a szülő törölte: az alapértelmezett lista ne tegye vissza.
+  const pkg = removed.packageName.toLowerCase().trim();
+  if (!Array.isArray(device.removedPackages)) {
+    device.removedPackages = [];
+  }
+  if (pkg.length > 0 && !device.removedPackages.includes(pkg)) {
+    device.removedPackages.push(pkg);
+  }
   appendDeviceAudit(device, 'rule_update', `${removed.appName} eltávolítva a listából.`);
   saveState(state);
   return getFamilyPolicySnapshot();

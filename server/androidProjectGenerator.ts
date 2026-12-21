@@ -13,10 +13,13 @@ function sanitizeServerUrl(rawUrl: string): string {
 }
 
 export const ANDROID_APK_VERSION = {
-  versionCode: 18,
-  versionName: '2.2',
+  // FONTOS: a versionName az, amit a felhasználó lát (1.0, 1.1, 1.2 ...),
+  // a versionCode viszont CSAK NŐHET, különben az Android nem engedi a frissítést.
+  // Új kiadásnál: versionCode +1, versionName +0.1.
+  versionCode: 19,
+  versionName: '1.0',
   notes:
-    'Zárolás alatt is lehet telefonálni: a szülő által megadott számok gombként jelennek meg a zárolóképernyőn, és engedélyezhető a telefonáló alkalmazás is. A zárolóképernyő mostantól a teljes kijelzőt fedi (tableten sem marad rés alul). Korábbról: frissítés egy koppintással: az app maga tölti le és indítja a telepítést, böngésző nélkül. Korábbról: őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'Törölt alkalmazás nem kerül vissza a listába. A zárolóképernyő a tableten is a teljes kijelzőt fedi. Új, egyszerűbb verziószámozás. Korábbról: zárolás alatt is lehet telefonálni: a szülő által megadott számok gombként jelennek meg a zárolóképernyőn, és engedélyezhető a telefonáló alkalmazás is. A zárolóképernyő mostantól a teljes kijelzőt fedi (tableten sem marad rés alul). Korábbról: frissítés egy koppintással: az app maga tölti le és indítja a telepítést, böngésző nélkül. Korábbról: őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -1505,6 +1508,22 @@ class RemoteSyncService : Service() {
                         }
                     }
                     root.fitsSystemWindows = false
+                    // Biztos, ami biztos: a valodi kijelzomeretet allitjuk be, mert nehany
+                    // keszuleken (tablet) a MATCH_PARENT a navigacios sav felett megall,
+                    // es alul egy csik latszik.
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val bounds = wm.maximumWindowMetrics.bounds
+                            params.width = bounds.width()
+                            params.height = bounds.height()
+                        } else {
+                            val size = android.graphics.Point()
+                            @Suppress("DEPRECATION")
+                            wm.defaultDisplay.getRealSize(size)
+                            params.width = size.x
+                            params.height = size.y
+                        }
+                    }
                     wm.addView(root, params)
                     activeBlockOverlay = root
                     activeBlockReasonView = msgView

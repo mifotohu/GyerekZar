@@ -71,6 +71,8 @@ export interface ChildDevice {
   remoteLock: RemoteLockState;
   apps: AppRule[];
   auditLog: AuditEvent[];
+  /** A szülő által törölt alkalmazások — ezeket az alapértelmezett lista nem teszi vissza. */
+  removedPackages?: string[];
 }
 
 export interface ParentProfile {
