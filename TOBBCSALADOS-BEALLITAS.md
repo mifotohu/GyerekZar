@@ -51,20 +51,45 @@ Ettől két dolog indul el:
 
 ### 3.2 Add meg a próba beállításokat a Vercelen
 
-Vercel → a projekt → **Settings → Environment Variables**. Itt **csak a
-Preview** környezethez (a „Preview" pipát hagyd bejelölve, a „Production"-t
-vedd ki) vedd fel ezt a kettőt:
+**Ez a lépés kell ahhoz, hogy a próbaoldal használható legyen.** Jelenleg a
+Vercelen minden beállítás **csak az éles (Production) környezethez** van
+felvéve, a próba (Preview) telepítés ezért adatbázis nélkül fut: amit
+beregisztrálsz, egy idő után magától eltűnik.
 
-| Név | Érték | Mire jó |
-|---|---|---|
-| `SUPABASE_STATE_TABLE` | `gyerekzar_state_dev` | A próba a teszt táblába ír, az éles adat érintetlen marad |
-| `ADMIN_PASSWORD` | *egy általad választott jelszó (min. 6 karakter)* | Ezzel lépsz be az `/admin` oldalra |
+Vercel → a projekt → **Settings → Environment Variables**. Vedd fel ezt a
+hármat úgy, hogy **csak a „Preview" pipa legyen bejelölve** (a „Production"-t
+vedd ki):
 
-> Fontos: az `ADMIN_PASSWORD` sehol ne szerepeljen a kódban vagy levélben,
-> csak itt, a Vercel beállításai között.
+| Név | Honnan vedd az értékét |
+|---|---|
+| `SUPABASE_URL` | Ugyanaz, mint ami az éles (Production) beállításnál már szerepel — másold át |
+| `SUPABASE_SERVICE_KEY` | Szintén ugyanaz, mint az élesnél — másold át |
+| `ADMIN_PASSWORD` | Egy általad kitalált jelszó, min. 6 karakter |
+
+> A Vercel az éles értékeket nem mutatja meg utólag. Ha nem emlékszel rájuk, a
+> `SZULOI-OLDAL-TELEPITES.md` 1. pontja leírja, hol találod őket a Supabase
+> felületén.
+
+> **Az adatbázis-táblával nem kell foglalkoznod.** A próba telepítés magától a
+> külön teszt táblába (`gyerekzar_state_dev`) ír, az éles adat (`main` sor) így
+> akkor sem sérül, ha valamit elrontasz. Ebben a teszt táblában van egy
+> másolat a mostani családodról, tehát valódi méretű adaton tudsz próbálkozni.
+
+> Az `ADMIN_PASSWORD`-öt **te találod ki** — nincs alapértelmezett jelszó, és
+> sehol nincs eltárolva. Csak itt, a Vercel beállításai között szerepeljen.
 
 Mentés után a Vercelen a **Deployments** listában az ághoz tartozó legutóbbi
 telepítésnél nyomj **Redeploy**-t, hogy az új beállítások érvénybe lépjenek.
+
+Hogy biztosan sikerült-e, nyisd meg a próbaoldalon ezt a címet:
+`.../api/health`. Ennek kell megjelennie:
+
+```
+"storage":"supabase","storageTable":"gyerekzar_state_dev","adminConfigured":true
+```
+
+Ha `"storage":"file"` látszik, akkor a Supabase beállítások még nem értek oda
+(nem mentetted a Preview-hoz, vagy nem volt Redeploy).
 
 ### 3.3 Próbáld ki
 
@@ -98,8 +123,8 @@ A próba címen (`.../cs/...` nélkül, csak a főcím):
    Desktopban te is megteheted: **Branch → Merge into current branch**).
 2. **Előtte** vedd fel a Vercelen a **Production** környezethez is az
    `ADMIN_PASSWORD`-öt (ugyanúgy, mint fent, csak most a „Production" pipával).
-   A `SUPABASE_STATE_TABLE`-t élesben **ne** add meg — élesben az eredeti
-   `gyerekzar_state` táblát kell használni.
+   Mást nem kell: élesben a rendszer magától az eredeti `gyerekzar_state`
+   táblát használja.
 3. Az első éles kérésnél a rendszer **magától átköltözteti** a mostani
    családodat az új szerkezetbe. A régi sor (`main`) **megmarad érintetlenül**,
    tehát van visszaút.
@@ -171,9 +196,9 @@ A tárgy automatikusan „Gyerekzár hibabejelentés" lesz, a címzett alapból
 
 ## 7. Összefoglalva, mit kell tenned
 
-- [ ] GitHub Desktop: **Push origin** a `tobbcsalados` ágon.
-- [ ] Vercel → Settings → Environment Variables → **Preview**:
-      `SUPABASE_STATE_TABLE=gyerekzar_state_dev` és `ADMIN_PASSWORD=...`
+- [x] Az ág már fent van a GitHubon (`tobbcsalados`), a Vercel próbaoldala elkészült.
+- [ ] Vercel → Settings → Environment Variables → **csak a Preview-hoz**:
+      `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` és `ADMIN_PASSWORD` (ezt te találod ki).
 - [ ] Vercel → Deployments → **Redeploy** az ághoz tartozó telepítésre.
 - [ ] Próbáld ki a 3.3 pont szerint, és írd meg, mit tapasztaltál.
 - [ ] Ha jó: `ADMIN_PASSWORD` a **Production**-höz is, majd élesítés.
