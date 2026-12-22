@@ -22,7 +22,18 @@ import path from 'node:path';
 
 const REMOTE_BASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const REMOTE_KEY = (process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_KEY || '').trim();
-const REMOTE_TABLE = (process.env.SUPABASE_STATE_TABLE || 'gyerekzar_state').trim();
+/**
+ * Melyik táblába írunk.
+ *
+ * Ha a SUPABASE_STATE_TABLE meg van adva, azt használjuk. Ha nincs, akkor a
+ * Vercel PRÓBA (preview) telepítései automatikusan a teszt táblába írnak, és
+ * csak az éles (production) telepítés nyúl az éles táblához. Így egy elfelejtett
+ * beállítás miatt sem írhat próba telepítés az éles adatok közé.
+ */
+const EXPLICIT_TABLE = (process.env.SUPABASE_STATE_TABLE || '').trim();
+const IS_PREVIEW_DEPLOYMENT = (process.env.VERCEL_ENV || '').trim() === 'preview';
+const REMOTE_TABLE =
+  EXPLICIT_TABLE || (IS_PREVIEW_DEPLOYMENT ? 'gyerekzar_state_dev' : 'gyerekzar_state');
 
 export const remoteStorageEnabled = Boolean(REMOTE_BASE_URL && REMOTE_KEY);
 export const storageTableName = REMOTE_TABLE;

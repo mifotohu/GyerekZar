@@ -45,6 +45,7 @@ import {
   type FamiliesIndex,
   type FamilyRecord,
 } from './server/store.ts';
+import { storageTableName } from './server/storage.ts';
 import {
   ANDROID_APK_VERSION,
   buildAndroidProjectZip,
@@ -205,6 +206,11 @@ app.get('/api/health', (_req: Request, res: Response) => {
     service: 'GyerekZár',
     version: ANDROID_APK_VERSION.versionName,
     multiFamily: true,
+    // Hogy egy pillantásra látszódjon, hova ment az adat (titkot nem árul el).
+    storage: remoteStorageEnabled ? 'supabase' : 'file',
+    storageTable: remoteStorageEnabled ? storageTableName : null,
+    deployment: process.env.VERCEL_ENV || 'local',
+    adminConfigured: isAdminConfigured(),
     serverTime: Date.now(),
   });
 });
