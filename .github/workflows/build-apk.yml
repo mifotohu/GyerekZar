@@ -3,7 +3,9 @@ name: Build GyerekZar Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    # A fejlesztoi agon is lefut az ellenorzes (check-web es az APK forditasa),
+    # de a kiadast (latest release) CSAK a main/master frissiti.
+    branches: [ main, master, tobbcsalados ]
 
 permissions:
   contents: write
@@ -82,6 +84,8 @@ jobs:
           key: gyerekzar-debug-keystore-v1
       - name: Ensure permanent signing key exists in the repository
         id: signing
+        env:
+          IS_RELEASE_BRANCH: ${{ github.ref_name == 'main' || github.ref_name == 'master' }}
         run: |
           set -e
           mkdir -p signing
@@ -105,12 +109,17 @@ jobs:
                 -validity 10000 \
                 -dname "CN=GyerekZar, OU=GyerekZar, O=GyerekZar, L=Budapest, C=HU"
             fi
-            git config user.name "github-actions"
-            git config user.email "github-actions@users.noreply.github.com"
-            git add signing/gyerekzar.jks
-            git commit -m "Allando alairo kulcs rogzitese a frissitesekhez [skip ci]"
-            git push
-            echo "committed=true" >> "$GITHUB_OUTPUT"
+            if [ "$IS_RELEASE_BRANCH" = "true" ]; then
+              git config user.name "github-actions"
+              git config user.email "github-actions@users.noreply.github.com"
+              git add signing/gyerekzar.jks
+              git commit -m "Allando alairo kulcs rogzitese a frissitesekhez [skip ci]"
+              git push
+              echo "committed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Fejlesztoi ag: az alairo kulcsot nem toltjuk fel."
+              echo "committed=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Build gyerekzar.apk
         working-directory: android-dist
@@ -133,6 +142,7 @@ jobs:
           name: GyerekZar-APK
           path: gyerekzar.apk
       - name: Publish public direct APK download link
+        if: github.ref_name == 'main' || github.ref_name == 'master'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

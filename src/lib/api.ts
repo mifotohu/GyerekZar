@@ -1,10 +1,15 @@
 import type {
+  AdminFamilyRow,
   AndroidFileEntry,
   AppCategory,
   AppFilterStatus,
   AuthStatusResponse,
+  BugReportRecord,
+  BugReportSummary,
   ChildDevice,
   FamilyPolicySnapshot,
+  FamilyPublicInfo,
+  FamilyRegistrationResult,
 } from '../types/parental';
 
 let onUnauthorized: (() => void) | null = null;
@@ -42,20 +47,38 @@ async function requestJson<T>(
   return data;
 }
 
-let realtimeSupported: boolean | null = null;
-
-export function fetchAuthStatus(token: string | null): Promise<AuthStatusResponse> {
-  return requestJson<AuthStatusResponse>('/api/auth/status', { method: 'GET' }, token).then(
-    (status) => {
-      if (typeof status.realtime === 'boolean') {
-        realtimeSupported = status.realtime;
-      }
-      return status;
-    }
+export function fetchAuthStatus(
+  token: string | null,
+  familySlug?: string | null
+): Promise<AuthStatusResponse> {
+  const qs = familySlug ? `?family=${encodeURIComponent(familySlug)}` : '';
+  return requestJson<AuthStatusResponse>(`/api/auth/status${qs}`, { method: 'GET' }, token).then(
+    (status) => status
   );
 }
 
+/** Egy család nyilvános adatai a /cs/<slug> link alapján. */
+export function fetchFamilyInfoApi(slug: string): Promise<FamilyPublicInfo> {
+  return requestJson<FamilyPublicInfo>(`/api/families/${encodeURIComponent(slug)}`, {
+    method: 'GET',
+  });
+}
+
+/** Új család regisztrálása. A válasz tartalmazza a család saját linkjét. */
+export function registerFamilyApi(payload: {
+  familyName: string;
+  parentName: string;
+  pin: string;
+  email?: string;
+}): Promise<FamilyRegistrationResult> {
+  return requestJson<FamilyRegistrationResult>('/api/families', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function setupInitialPinApi(payload: {
+  family: string;
   pin: string;
   name?: string;
   email?: string;
@@ -66,10 +89,10 @@ export function setupInitialPinApi(payload: {
   });
 }
 
-export function loginWithPinApi(pin: string): Promise<{ token: string }> {
+export function loginWithPinApi(familySlug: string, pin: string): Promise<{ token: string }> {
   return requestJson<{ token: string }>('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ pin }),
+    body: JSON.stringify({ family: familySlug, pin }),
   });
 }
 
@@ -95,10 +118,12 @@ export function fetchFamilyState(token: string): Promise<FamilyPolicySnapshot> {
 export function fetchSingleDeviceApi(params: {
   pairingCode?: string;
   deviceId?: string;
+  familySlug?: string;
 }): Promise<ChildDevice> {
   const qs = new URLSearchParams();
   if (params.pairingCode) qs.set('pairingCode', params.pairingCode);
   if (params.deviceId) qs.set('deviceId', params.deviceId);
+  if (params.familySlug) qs.set('family', params.familySlug);
   return requestJson<ChildDevice>(`/api/device/single?${qs.toString()}`, { method: 'GET' });
 }
 
@@ -263,7 +288,8 @@ export function pairChildDeviceApi(
 export function childDeviceTickApi(
   deviceId: string,
   minutes: number,
-  packageName?: string
+  packageName?: string,
+  pairingCode?: string
 ): Promise<{
   allowed: boolean;
   blockReason: string | null;
@@ -272,18 +298,115 @@ export function childDeviceTickApi(
 }> {
   return requestJson('/api/device/tick', {
     method: 'POST',
-    body: JSON.stringify({ deviceId, minutes, packageName }),
+    body: JSON.stringify({ deviceId, minutes, packageName, pairingCode }),
   });
 }
 
 export function childPinUnlockApi(
   deviceId: string,
-  pin: string
+  pin: string,
+  pairingCode?: string
 ): Promise<{ ok: boolean; snapshot: FamilyPolicySnapshot }> {
   return requestJson('/api/device/child-unlock', {
     method: 'POST',
-    body: JSON.stringify({ deviceId, pin }),
+    body: JSON.stringify({ deviceId, pin, pairingCode }),
   });
+}
+
+/* --- Hibabejelentés --- */
+
+export function fetchBugReportConfigApi(): Promise<{
+  emailConfigured: boolean;
+  recipient: string;
+}> {
+  return requestJson('/api/bug-report/config', { method: 'GET' });
+}
+
+export function sendBugReportApi(
+  token: string,
+  payload: {
+    message: string;
+    screenshot?: string | null;
+    diagnostics?: Record<string, unknown>;
+  }
+): Promise<{ ok: boolean; id: string; emailStatus: string; recipient: string }> {
+  return requestJson(
+    '/api/bug-report',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+/* --- Admin --- */
+
+export function adminLoginApi(password: string): Promise<{ token: string }> {
+  return requestJson('/api/admin/login', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
+}
+
+export function fetchAdminFamiliesApi(token: string): Promise<{
+  serverUrl: string;
+  families: AdminFamilyRow[];
+  storage: string;
+  emailConfigured: boolean;
+  bugReportRecipient: string;
+}> {
+  return requestJson('/api/admin/families', { method: 'GET' }, token);
+}
+
+export function setAdminFamilyDisabledApi(
+  token: string,
+  slug: string,
+  disabled: boolean
+): Promise<{ ok: boolean; families: AdminFamilyRow[] }> {
+  return requestJson(
+    `/api/admin/families/${encodeURIComponent(slug)}/disabled`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ disabled }),
+    },
+    token
+  );
+}
+
+export function deleteAdminFamilyApi(
+  token: string,
+  slug: string
+): Promise<{ ok: boolean; families: AdminFamilyRow[] }> {
+  return requestJson(
+    `/api/admin/families/${encodeURIComponent(slug)}`,
+    { method: 'DELETE' },
+    token
+  );
+}
+
+export function fetchAdminBugReportsApi(
+  token: string
+): Promise<{ reports: BugReportSummary[] }> {
+  return requestJson('/api/admin/bug-reports', { method: 'GET' }, token);
+}
+
+export function fetchAdminBugReportApi(
+  token: string,
+  id: string
+): Promise<BugReportRecord> {
+  return requestJson(`/api/admin/bug-reports/${encodeURIComponent(id)}`, { method: 'GET' }, token);
+}
+
+export function deleteAdminBugReportApi(
+  token: string,
+  id: string
+): Promise<{ ok: boolean; reports: BugReportSummary[] }> {
+  return requestJson(
+    `/api/admin/bug-reports/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+    token
+  );
 }
 
 export function fetchApkConfigApi(): Promise<{ apkDownloadUrl: string | null }> {
@@ -312,119 +435,58 @@ export function fetchAndroidFilesApi(): Promise<{
   return requestJson('/api/android-files', { method: 'GET' });
 }
 
+/**
+ * Rendszeres frissítés (lekérdezéssel).
+ *
+ * A Vercel szerver nélküli környezetében nincs WebSocket, ezért a szülői oldal
+ * és a gyerek-előnézet néhány másodpercenként lekérdezi az állapotot. A
+ * visszatérési érték leállítja a frissítést.
+ */
 export function connectPolicySocket(
-  auth: { token?: string | null; pairingCode?: string | null },
+  auth: { token?: string | null; pairingCode?: string | null; familySlug?: string | null },
   onSnapshot: (snapshot: FamilyPolicySnapshot) => void,
   onStatusChange?: (connected: boolean) => void
 ): () => void {
-  const params = new URLSearchParams();
-  if (auth.token) {
-    params.set('token', auth.token);
-  } else if (auth.pairingCode) {
-    params.set('pairingCode', auth.pairingCode);
-  } else {
+  if (!auth.token && !auth.pairingCode) {
     onStatusChange?.(false);
     return () => {};
   }
 
   let active = true;
-  let ws: WebSocket | null = null;
-  let retryTimer: number | null = null;
   let pollTimer: number | null = null;
-  let wsEverOpen = false;
-  let wsFailures = 0;
 
-  /**
-   * Tartalék lekérdezés. Szerver nélküli tárhelyen (Vercel) nincs WebSocket,
-   * ezért az oldal rendszeres lekérdezéssel frissül.
-   */
   const pollOnce = async () => {
     if (!active) return;
     try {
       if (auth.token) {
         const snapshot = await fetchFamilyState(auth.token);
+        if (!active) return;
         onSnapshot(snapshot);
       } else if (auth.pairingCode) {
-        const device = await fetchSingleDeviceApi({ pairingCode: auth.pairingCode });
+        const device = await fetchSingleDeviceApi({
+          pairingCode: auth.pairingCode,
+          familySlug: auth.familySlug || undefined,
+        });
+        if (!active) return;
         onSnapshot({
           parent: null,
           devices: [device],
-          serverTime: new Date().toISOString(),
-        } as FamilyPolicySnapshot);
+          serverTime: Date.now(),
+        });
       }
       onStatusChange?.(true);
     } catch {
-      onStatusChange?.(false);
+      if (active) onStatusChange?.(false);
     }
   };
 
-  const startPolling = () => {
-    if (pollTimer !== null) return;
-    void pollOnce();
-    pollTimer = window.setInterval(() => {
-      if (!wsEverOpen) void pollOnce();
-    }, 5000);
-  };
-
-  const connect = () => {
-    if (!active) return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${window.location.host}/ws?${params.toString()}`);
-
-    ws.onopen = () => {
-      wsEverOpen = true;
-      wsFailures = 0;
-      onStatusChange?.(true);
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data) as {
-          event: string;
-          payload: FamilyPolicySnapshot;
-        };
-        if (msg.payload && (msg.event === 'policy:init' || msg.event === 'policy:updated')) {
-          onSnapshot(msg.payload);
-        }
-      } catch {
-        // Ignore malformed frames
-      }
-    };
-
-    ws.onclose = () => {
-      if (!active) return;
-      wsEverOpen = false;
-      wsFailures += 1;
-      // Ha a WebSocket nem érhető el (szerver nélküli tárhely), 3 próba után
-      // végleg a lekérdezésre váltunk, és nem terheljük tovább a hálózatot.
-      if (wsFailures <= 3) {
-        retryTimer = window.setTimeout(connect, 3000);
-      }
-      void pollOnce();
-    };
-
-    ws.onerror = () => {
-      ws?.close();
-    };
-  };
-
-  startPolling();
-  // Ahol a szerver nem tud WebSocketet (Vercel), ne is próbálkozzunk vele:
-  // a lekérdezés enélkül is frissen tartja az oldalt.
-  if (realtimeSupported !== false) {
-    connect();
-  } else {
-    onStatusChange?.(true);
-  }
+  void pollOnce();
+  pollTimer = window.setInterval(() => void pollOnce(), 5000);
 
   return () => {
     active = false;
-    if (retryTimer !== null) {
-      window.clearTimeout(retryTimer);
-    }
     if (pollTimer !== null) {
       window.clearInterval(pollTimer);
     }
-    ws?.close();
   };
 }

@@ -1,583 +1,438 @@
+/**
+ * GyerekZár – adatkezelés több családhoz.
+ *
+ * Korábban az egész rendszer EGY családot szolgált ki: egy PIN, egy
+ * adatbázissor ('main'). Innentől minden család külön sorban lakik, és a
+ * családok jegyzékét egy külön sor ('families') tartja nyilván.
+ *
+ * Tárolt sorok (lásd server/storage.ts):
+ *   'families'       – a családok jegyzéke + a párosító kódok → család hozzárendelés
+ *   'family-<slug>'  – egy család teljes állapota
+ *   'bugreport-<id>' – egy hibabejelentés
+ *   'main'           – a régi, egycsaládos sor. CSAK OLVASSUK (átköltöztetés).
+ *
+ * Fontos: szerver nélküli (Vercel) környezetben minden kérést más példány
+ * szolgálhat ki, ezért nincs tartós memóriabeli állapot: minden kérés betölti,
+ * amire szüksége van, és a válasz előtt kiírja.
+ */
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type {
   AppCategory,
   AppFilterStatus,
-  AppRule,
   AuditEvent,
   ChildDevice,
   FamilyPolicySnapshot,
   ParentProfile,
   ScheduleRule,
 } from '../src/types/parental.ts';
+import { cloneDefaultApps, mergeCatalogIntoDevices } from './appCatalog.ts';
+import { deleteRow, readRow, remoteStorageEnabled, writeRow } from './storage.ts';
 
-interface StoredState {
+export { remoteStorageEnabled };
+
+const INDEX_ROW_ID = 'families';
+const LEGACY_ROW_ID = (process.env.SUPABASE_STATE_ROW || 'main').trim();
+
+/* ==========================================================================
+ * Típusok
+ * ======================================================================== */
+
+export interface FamilyRecord {
+  /** A webcím vége: pl. 'kovacsek-k7m2'. Ez azonosítja a családot. */
+  slug: string;
+  name: string;
+  createdAt: number;
+  /** Letiltott család: senki nem tud belépni, a telefonok sem szinkronizálnak. */
+  disabled?: boolean;
+  /** Az átköltöztetett, eredeti család. Csak ennél él a PARENT_PIN környezeti változó. */
+  legacy?: boolean;
   pinHash: string | null;
   parent: ParentProfile | null;
-  apkDownloadUrl?: string | null;
-  sessionSecret?: string;
   lastUsageDate?: string;
   devices: ChildDevice[];
 }
 
-const DATA_DIR = process.env.DATA_DIR?.trim()
-  ? path.resolve(process.env.DATA_DIR.trim())
-  : path.resolve(process.cwd(), '.data');
-const STATE_FILE = path.join(DATA_DIR, 'gyerekzar-state.json');
+export interface FamilyIndexEntry {
+  slug: string;
+  name: string;
+  parentName: string;
+  email: string;
+  createdAt: number;
+  disabled?: boolean;
+  legacy?: boolean;
+  deviceCount: number;
+  lastHeartbeatAt: number | null;
+}
 
-/* --------------------------------------------------------------------------
- * Tartós tárolás felhős adatbázisban (opcionális)
+export interface BugReportSummary {
+  id: string;
+  createdAt: number;
+  familySlug: string;
+  familyName: string;
+  summary: string;
+  hasScreenshot: boolean;
+  emailStatus: 'sent' | 'pending' | 'failed';
+}
+
+export interface BugReportRecord extends BugReportSummary {
+  message: string;
+  /** data:image/... formátumú képernyőkép, ha a szülő csatolt. */
+  screenshot: string | null;
+  diagnostics: Record<string, unknown>;
+}
+
+export interface FamiliesIndex {
+  version: number;
+  sessionSecret: string;
+  families: FamilyIndexEntry[];
+  /** párosító kód → család slug. Globálisan egyedi kódok. */
+  pairingCodes: Record<string, string>;
+  bugReports: BugReportSummary[];
+  migratedFromLegacy?: boolean;
+}
+
+export function familyRowId(slug: string): string {
+  return `family-${slug}`;
+}
+
+/* ==========================================================================
+ * Jegyzék betöltése, mentése, átköltöztetés a régi sorból
+ * ======================================================================== */
+
+function emptyIndex(): FamiliesIndex {
+  return {
+    version: 1,
+    sessionSecret: crypto.randomBytes(32).toString('hex'),
+    families: [],
+    pairingCodes: {},
+    bugReports: [],
+  };
+}
+
+function normalizeIndex(raw: Partial<FamiliesIndex> | null): FamiliesIndex | null {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!Array.isArray(raw.families)) return null;
+  return {
+    version: typeof raw.version === 'number' ? raw.version : 1,
+    sessionSecret:
+      typeof raw.sessionSecret === 'string' && raw.sessionSecret.length >= 32
+        ? raw.sessionSecret
+        : crypto.randomBytes(32).toString('hex'),
+    families: raw.families,
+    pairingCodes: raw.pairingCodes && typeof raw.pairingCodes === 'object' ? raw.pairingCodes : {},
+    bugReports: Array.isArray(raw.bugReports) ? raw.bugReports : [],
+    migratedFromLegacy: raw.migratedFromLegacy === true,
+  };
+}
+
+/**
+ * Beolvassa a családok jegyzékét. Ha még nincs, megpróbálja átköltöztetni a
+ * régi, egycsaládos sort ('main'), majd létrehozza a jegyzéket.
  *
- * Az ingyenes tárhelyeken (Render, Koyeb stb.) a szerver fájlrendszere minden
- * újraindításkor kiürül - ilyenkor elveszne a párosítás, a PIN és minden
- * szabály. Ezért ha meg van adva a SUPABASE_URL és a SUPABASE_SERVICE_KEY,
- * a teljes állapotot egy adatbázistáblába is elmentjük, és induláskor onnan
- * töltjük vissza. Ha nincs megadva, minden ugyanúgy működik, mint eddig
- * (csak helyi fájlba ment).
- * ------------------------------------------------------------------------ */
+ * A régi sort SOHA nem írjuk felül és nem töröljük: ha valami félresikerül,
+ * az eredeti adat a helyén marad.
+ */
+export async function loadIndex(): Promise<FamiliesIndex> {
+  const existing = normalizeIndex(await readRow<Partial<FamiliesIndex>>(INDEX_ROW_ID));
+  if (existing) return existing;
 
-const REMOTE_BASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-const REMOTE_KEY = (process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_KEY || '').trim();
-const REMOTE_TABLE = (process.env.SUPABASE_STATE_TABLE || 'gyerekzar_state').trim();
-const REMOTE_ROW_ID = (process.env.SUPABASE_STATE_ROW || 'main').trim();
+  const fresh = emptyIndex();
+  const migrated = await migrateLegacyFamily(fresh);
+  fresh.migratedFromLegacy = migrated;
+  await writeRow(INDEX_ROW_ID, fresh);
+  return fresh;
+}
 
-export const remoteStorageEnabled = Boolean(REMOTE_BASE_URL && REMOTE_KEY);
+export async function saveIndex(index: FamiliesIndex): Promise<boolean> {
+  return writeRow(INDEX_ROW_ID, index);
+}
 
-let remoteReady = false;
-let remoteBackupTimer: ReturnType<typeof setTimeout> | null = null;
-let remoteWriteChain: Promise<void> = Promise.resolve();
-let remoteDirty = false;
+/**
+ * A jegyzék módosítása: frissen beolvassa, módosítja, kiírja. Így két
+ * egyszerre érkező kérés sem írja felül egymás bejegyzéseit (csak nagyon
+ * ritka, egyidejű írásnál fordulhat elő ütközés).
+ */
+export async function updateIndex(
+  mutate: (index: FamiliesIndex) => void | Promise<void>
+): Promise<FamiliesIndex> {
+  const index = await loadIndex();
+  await mutate(index);
+  await saveIndex(index);
+  return index;
+}
 
-function remoteHeaders(): Record<string, string> {
+interface LegacyState {
+  pinHash?: string | null;
+  parent?: ParentProfile | null;
+  lastUsageDate?: string;
+  devices?: ChildDevice[];
+}
+
+/** A régi 'main' sor átköltöztetése az első családdá. */
+async function migrateLegacyFamily(index: FamiliesIndex): Promise<boolean> {
+  const legacy = await readRow<LegacyState>(LEGACY_ROW_ID);
+  if (!legacy || !Array.isArray(legacy.devices) || legacy.devices.length === 0) {
+    return false;
+  }
+
+  const familyName = (legacy.parent?.name || '').trim() || 'Első család';
+  const slug = buildUniqueSlug(familyName, index);
+  const devices = legacy.devices;
+  mergeCatalogIntoDevices(devices);
+
+  const record: FamilyRecord = {
+    slug,
+    name: familyName,
+    createdAt: Date.now(),
+    legacy: true,
+    pinHash: legacy.pinHash ?? null,
+    parent: legacy.parent ?? null,
+    lastUsageDate: legacy.lastUsageDate,
+    devices,
+  };
+
+  const ok = await writeRow(familyRowId(slug), record);
+  if (!ok) return false;
+
+  index.families.push(indexEntryFromRecord(record));
+  // A már kiadott APK-k a RÉGI párosító kódokkal dolgoznak: ezeket
+  // változatlanul átvesszük, így a telefonoknak nem kell újrapárosodni.
+  for (const device of devices) {
+    const code = String(device.pairingCode || '').trim();
+    if (code) index.pairingCodes[code] = slug;
+  }
+  console.log(`A régi ('${LEGACY_ROW_ID}') beállítások átköltöztetve: /cs/${slug}`);
+  return true;
+}
+
+function indexEntryFromRecord(record: FamilyRecord): FamilyIndexEntry {
+  const lastHeartbeat = record.devices.reduce<number | null>((acc, d) => {
+    const t = typeof d.lastHeartbeatAt === 'number' ? d.lastHeartbeatAt : 0;
+    return acc === null || t > acc ? t : acc;
+  }, null);
   return {
-    apikey: REMOTE_KEY,
-    Authorization: `Bearer ${REMOTE_KEY}`,
-    'Content-Type': 'application/json',
+    slug: record.slug,
+    name: record.name,
+    parentName: record.parent?.name || '',
+    email: record.parent?.email || '',
+    createdAt: record.createdAt,
+    disabled: record.disabled === true,
+    legacy: record.legacy === true,
+    deviceCount: record.devices.length,
+    lastHeartbeatAt: lastHeartbeat,
   };
 }
 
-async function writeRemoteStateNow(): Promise<void> {
-  try {
-    const res = await fetch(`${REMOTE_BASE_URL}/rest/v1/${REMOTE_TABLE}`, {
-      method: 'POST',
-      headers: {
-        ...remoteHeaders(),
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
-      body: JSON.stringify([{ id: REMOTE_ROW_ID, data: state }]),
-    });
-    if (!res.ok) {
-      console.error(
-        `Felhős mentés sikertelen (HTTP ${res.status}): ${(await res.text()).slice(0, 300)}`
-      );
-    }
-  } catch (err) {
-    console.error('Felhős mentés hiba:', err instanceof Error ? err.message : err);
+/* ==========================================================================
+ * Család: betöltés, létrehozás, mentés
+ * ======================================================================== */
+
+export function normalizeSlug(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .slice(0, 64)
+    .replace(/[^a-z0-9-]/g, '');
+}
+
+/** Ékezetek nélküli, kisbetűs, kötőjeles változat a család nevéből. */
+export function slugifyName(raw: string): string {
+  const base = String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24)
+    .replace(/-+$/g, '');
+  return base || 'csalad';
+}
+
+// Összetéveszthető karakterek (0/o, 1/l/i) nélkül.
+const SLUG_CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+function randomSlugCode(length = 4): string {
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += SLUG_CODE_ALPHABET[crypto.randomInt(0, SLUG_CODE_ALPHABET.length)];
   }
+  return out;
 }
 
-/** A mentések egymás után futnak, hogy ne írják felül egymást. */
-function pushRemoteState(): Promise<void> {
-  if (!remoteStorageEnabled) return Promise.resolve();
-  remoteDirty = false;
-  remoteWriteChain = remoteWriteChain.catch(() => {}).then(() => writeRemoteStateNow());
-  return remoteWriteChain;
+function buildUniqueSlug(familyName: string, index: FamiliesIndex): string {
+  const base = slugifyName(familyName);
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const candidate = `${base}-${randomSlugCode()}`;
+    if (!index.families.some((f) => f.slug === candidate)) {
+      return candidate;
+    }
+  }
+  return `${base}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-function scheduleRemoteBackup(): void {
-  if (!remoteStorageEnabled || !remoteReady) return;
-  remoteDirty = true;
-  if (remoteBackupTimer) return;
-  remoteBackupTimer = setTimeout(() => {
-    remoteBackupTimer = null;
-    void pushRemoteState();
-  }, 1500);
+/** Új családok párosító kódja: 8 számjegy, globálisan egyedi. */
+function generatePairingCode(index: FamiliesIndex, digits = 8): string {
+  const min = 10 ** (digits - 1);
+  const max = 10 ** digits - 1;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const code = String(crypto.randomInt(min, max));
+    if (!index.pairingCodes[code]) return code;
+  }
+  return String(crypto.randomInt(min, max));
+}
+
+export async function loadFamily(slug: string): Promise<FamilyRecord | null> {
+  const clean = normalizeSlug(slug);
+  if (!clean) return null;
+  const record = await readRow<FamilyRecord>(familyRowId(clean));
+  if (!record || !Array.isArray(record.devices)) return null;
+  record.slug = clean;
+  if (mergeCatalogIntoDevices(record.devices)) {
+    await writeRow(familyRowId(clean), record);
+  }
+  return record;
+}
+
+export async function saveFamily(record: FamilyRecord): Promise<boolean> {
+  return writeRow(familyRowId(record.slug), record);
 }
 
 /**
- * Megvárja, amíg a legutóbbi módosítás tényleg kiírásra kerül a felhőbe.
- * Szerver nélküli (Vercel) környezetben ez kötelező a válasz elküldése előtt,
- * mert a függvény a válasz után bármikor leállhat.
+ * Elmenti a családot, és ha kell, frissíti a jegyzék összegző adatait is
+ * (készülékszám, utolsó jelzés). A jegyzéket csak akkor írjuk, ha tényleg
+ * változott valami — különben minden telefonos jelzés írná.
  */
-export async function flushRemoteState(): Promise<void> {
-  if (!remoteStorageEnabled) return;
-  if (remoteBackupTimer) {
-    clearTimeout(remoteBackupTimer);
-    remoteBackupTimer = null;
+export async function saveFamilyAndIndex(
+  record: FamilyRecord,
+  index?: FamiliesIndex
+): Promise<void> {
+  await saveFamily(record);
+  const fresh = index ?? (await loadIndex());
+  const entry = fresh.families.find((f) => f.slug === record.slug);
+  const next = indexEntryFromRecord(record);
+  if (!entry) {
+    fresh.families.push(next);
+    await saveIndex(fresh);
+    return;
   }
-  if (remoteDirty) {
-    await pushRemoteState();
-  } else {
-    await remoteWriteChain.catch(() => {});
-  }
-}
-
-/**
- * Újratölti az állapotot a felhőből. Szerver nélküli környezetben minden
- * kérés előtt lefut, mert két párhuzamos példány másképp láthatná az adatokat.
- */
-export async function refreshStateFromRemote(): Promise<void> {
-  if (!remoteStorageEnabled) return;
-  await remoteWriteChain.catch(() => {});
-  await restoreStateFromRemote({ quiet: true });
-}
-
-/**
- * Induláskor visszatölti az állapotot a felhős adatbázisból.
- * A szerver ezt megvárja, mielőtt fogadni kezdi a kéréseket.
- */
-export async function restoreStateFromRemote(
-  options?: { quiet?: boolean }
-): Promise<'restored' | 'seeded' | 'disabled' | 'failed'> {
-  const quiet = options?.quiet === true;
-  if (!remoteStorageEnabled) {
-    remoteReady = true;
-    return 'disabled';
-  }
-  try {
-    const url =
-      `${REMOTE_BASE_URL}/rest/v1/${REMOTE_TABLE}` +
-      `?id=eq.${encodeURIComponent(REMOTE_ROW_ID)}&select=data&limit=1`;
-    const res = await fetch(url, { headers: remoteHeaders() });
-    if (!res.ok) {
-      console.error(
-        `Felhős betöltés sikertelen (HTTP ${res.status}): ${(await res.text()).slice(0, 300)}`
-      );
-      remoteReady = true;
-      return 'failed';
-    }
-    const rows = (await res.json()) as Array<{ data?: Partial<StoredState> }>;
-    const remote = rows?.[0]?.data;
-
-    if (remote && Array.isArray(remote.devices) && remote.devices.length > 0) {
-      const devices = remote.devices as ChildDevice[];
-      mergeCatalogIntoDevices(devices);
-      state.pinHash = remote.pinHash ?? null;
-      state.parent = remote.parent ?? null;
-      state.apkDownloadUrl = remote.apkDownloadUrl ?? null;
-      state.sessionSecret = remote.sessionSecret;
-      state.lastUsageDate = remote.lastUsageDate;
-      state.devices = devices;
-      remoteReady = true;
-      remoteDirty = false;
-      if (!quiet) {
-        console.log(
-          `Beállítások visszatöltve a felhős tárolóból (${state.devices.length} készülék).`
-        );
-      }
-      return 'restored';
-    }
-
-    remoteReady = true;
-    await pushRemoteState();
-    if (!quiet) {
-      console.log('Felhős tároló feltöltve a jelenlegi beállításokkal.');
-    }
-    return 'seeded';
-  } catch (err) {
-    console.error('Felhős betöltés hiba:', err instanceof Error ? err.message : err);
-    remoteReady = true;
-    return 'failed';
+  const heartbeatMovedALot =
+    (next.lastHeartbeatAt || 0) - (entry.lastHeartbeatAt || 0) > 10 * 60 * 1000;
+  if (
+    entry.deviceCount !== next.deviceCount ||
+    entry.name !== next.name ||
+    entry.parentName !== next.parentName ||
+    entry.email !== next.email ||
+    entry.disabled !== next.disabled ||
+    heartbeatMovedALot
+  ) {
+    Object.assign(entry, next);
+    await saveIndex(fresh);
   }
 }
 
-interface DefaultAppTemplate {
-  packageName: string;
-  appName: string;
-  category: AppCategory;
-  teenStatus: AppFilterStatus;
-  kidStatus: AppFilterStatus;
-  dailyLimitMinutes: number;
+export interface CreateFamilyInput {
+  familyName: string;
+  parentName: string;
+  pin: string;
+  email?: string;
 }
 
-const POPULAR_APPS_CATALOG: DefaultAppTemplate[] = [
-  {
-    packageName: 'com.viber.voip',
-    appName: 'Viber',
-    category: 'Kommunikáció',
-    teenStatus: 'allowed',
-    kidStatus: 'allowed',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.whatsapp',
-    appName: 'WhatsApp',
-    category: 'Kommunikáció',
-    teenStatus: 'allowed',
-    kidStatus: 'allowed',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.facebook.orca',
-    appName: 'Messenger',
-    category: 'Kommunikáció',
-    teenStatus: 'allowed',
-    kidStatus: 'blocked',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.discord',
-    appName: 'Discord',
-    category: 'Kommunikáció',
-    teenStatus: 'limited',
-    kidStatus: 'blocked',
-    dailyLimitMinutes: 45,
-  },
-  {
-    packageName: 'com.facebook.katana',
-    appName: 'Facebook',
-    category: 'Közösségi',
-    teenStatus: 'blocked',
-    kidStatus: 'blocked',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.instagram.android',
-    appName: 'Instagram',
-    category: 'Közösségi',
-    teenStatus: 'limited',
-    kidStatus: 'blocked',
-    dailyLimitMinutes: 30,
-  },
-  {
-    packageName: 'com.instagram.barcelona',
-    appName: 'Threads',
-    category: 'Közösségi',
-    teenStatus: 'blocked',
-    kidStatus: 'blocked',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.pinterest',
-    appName: 'Pinterest',
-    category: 'Közösségi',
-    teenStatus: 'allowed',
-    kidStatus: 'allowed',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.zhiliaoapp.musically',
-    appName: 'TikTok',
-    category: 'Közösségi',
-    teenStatus: 'blocked',
-    kidStatus: 'blocked',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.snapchat.android',
-    appName: 'Snapchat',
-    category: 'Közösségi',
-    teenStatus: 'blocked',
-    kidStatus: 'blocked',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.google.android.youtube',
-    appName: 'YouTube',
-    category: 'Videó',
-    teenStatus: 'limited',
-    kidStatus: 'limited',
-    dailyLimitMinutes: 45,
-  },
-  {
-    packageName: 'com.netflix.mediaclient',
-    appName: 'Netflix',
-    category: 'Videó',
-    teenStatus: 'allowed',
-    kidStatus: 'limited',
-    dailyLimitMinutes: 60,
-  },
-  {
-    packageName: 'com.spotify.music',
-    appName: 'Spotify',
-    category: 'Zene',
-    teenStatus: 'allowed',
-    kidStatus: 'allowed',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.roblox.client',
-    appName: 'Roblox',
-    category: 'Játék',
-    teenStatus: 'limited',
-    kidStatus: 'limited',
-    dailyLimitMinutes: 30,
-  },
-  {
-    packageName: 'com.supercell.brawlstars',
-    appName: 'Brawl Stars',
-    category: 'Játék',
-    teenStatus: 'blocked',
-    kidStatus: 'blocked',
-    dailyLimitMinutes: 0,
-  },
-  {
-    packageName: 'com.mojang.minecraftpe',
-    appName: 'Minecraft',
-    category: 'Játék',
-    teenStatus: 'allowed',
-    kidStatus: 'limited',
-    dailyLimitMinutes: 45,
-  },
-  {
-    packageName: 'com.android.chrome',
-    appName: 'Google Chrome',
-    category: 'Böngésző',
-    teenStatus: 'allowed',
-    kidStatus: 'limited',
-    dailyLimitMinutes: 40,
-  },
-  {
-    packageName: 'com.duolingo',
-    appName: 'Duolingo',
-    category: 'Tanulás',
-    teenStatus: 'allowed',
-    kidStatus: 'allowed',
-    dailyLimitMinutes: 0,
-  },
-];
+export async function createFamily(
+  input: CreateFamilyInput
+): Promise<{ ok: true; family: FamilyRecord } | { ok: false; status: number; error: string }> {
+  const familyName = String(input.familyName || '').trim().slice(0, 48);
+  const parentName = String(input.parentName || '').trim().slice(0, 60);
+  const email = String(input.email || '').trim().slice(0, 100);
+  const pin = String(input.pin || '').trim();
 
-function cloneDefaultApps(profile: 'teen' | 'kid'): AppRule[] {
-  return POPULAR_APPS_CATALOG.map((tpl) => {
-    const status = profile === 'kid' ? tpl.kidStatus : tpl.teenStatus;
-    return {
-      id: `app-${tpl.packageName.split('.').pop()}-${crypto.randomUUID().slice(0, 4)}`,
-      packageName: tpl.packageName,
-      appName: tpl.appName,
-      category: tpl.category,
-      status,
-      dailyLimitMinutes: status === 'limited' ? tpl.dailyLimitMinutes || 30 : 0,
-      usedMinutesToday: 0,
-    };
-  });
-}
+  if (familyName.length < 2) {
+    return { ok: false, status: 400, error: 'A család neve legalább 2 karakter legyen.' };
+  }
+  if (parentName.length < 2) {
+    return { ok: false, status: 400, error: 'Adja meg a szülő nevét.' };
+  }
+  if (!isValidPinFormat(pin)) {
+    return { ok: false, status: 400, error: 'A PIN-kódnak 4–8 számjegyből kell állnia.' };
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, status: 400, error: 'Kérjük, adjon meg érvényes e-mail címet.' };
+  }
 
-function generatePairingCode(): string {
-  return String(crypto.randomInt(100000, 999999));
-}
-
-function createDefaultState(): StoredState {
-  const now = Date.now();
-  return {
-    pinHash: null,
-    parent: null,
-    apkDownloadUrl: null,
-    devices: [
-      {
-        id: 'dev-bence',
-        pairingCode: '482910',
-        childName: 'Bence',
-        deviceName: 'Bence Telefonja',
-        deviceModel: 'Samsung Galaxy A54',
-        androidVersion: 'Android 14',
-        paired: false,
-        lastHeartbeatAt: now,
-        schedule: {
-          bedtimeEnabled: true,
-          bedtimeStart: '21:00',
-          bedtimeEnd: '07:00',
-          dailyScreenTimeLimitMinutes: 120,
-          usedScreenTimeTodayMinutes: 64,
-        },
-        remoteLock: {
-          isLocked: false,
-          lockedAt: null,
-          lockUntil: null,
-          durationMinutes: null,
-          reason: 'Pihenőidő — a szülő távolról zárolta a telefont.',
-          defaultLockDurationMinutes: 30,
-        },
-        apps: cloneDefaultApps('teen'),
-        auditLog: [
-          {
-            id: 'evt-init-1',
-            timestamp: now - 3600_000,
-            type: 'device_sync',
-            message: 'A telefon csatlakozott és átvette a szülői szabályokat.',
-          },
-          {
-            id: 'evt-init-2',
-            timestamp: now - 1800_000,
-            type: 'app_blocked',
-            message: 'A TikTok megnyitását a rendszer megakadályozta.',
-          },
-        ],
-      },
-      {
-        id: 'dev-lili',
-        pairingCode: '739204',
-        childName: 'Lili',
-        deviceName: 'Lili Telefonja',
-        deviceModel: 'Xiaomi Redmi Note 13',
-        androidVersion: 'Android 13',
-        paired: false,
-        lastHeartbeatAt: now - 900_000,
-        schedule: {
-          bedtimeEnabled: true,
-          bedtimeStart: '20:00',
-          bedtimeEnd: '07:30',
-          dailyScreenTimeLimitMinutes: 90,
-          usedScreenTimeTodayMinutes: 35,
-        },
-        remoteLock: {
-          isLocked: false,
-          lockedAt: null,
-          lockUntil: null,
-          durationMinutes: null,
-          reason: 'Leckeidő — a telefon ideiglenesen zárolva.',
-          defaultLockDurationMinutes: 20,
-        },
-        apps: cloneDefaultApps('kid'),
-        auditLog: [
-          {
-            id: 'evt-lili-1',
-            timestamp: now - 900_000,
-            type: 'rule_update',
-            message: 'Készülékprofil létrehozva (Összekapcsoló kód: 739204).',
-          },
-        ],
-      },
-    ],
+  const index = await loadIndex();
+  const slug = buildUniqueSlug(familyName, index);
+  const record: FamilyRecord = {
+    slug,
+    name: familyName,
+    createdAt: Date.now(),
+    pinHash: hashPin(pin),
+    parent: { name: parentName, email },
+    lastUsageDate: getLocalDateKey(),
+    devices: [],
   };
-}
 
-function mergeCatalogIntoDevices(devices: ChildDevice[]): boolean {
-  let updated = false;
-  for (const dev of devices) {
-    const existingPkgs = new Set(dev.apps.map((a) => a.packageName));
-    const removedPkgs = new Set(
-      (Array.isArray(dev.removedPackages) ? dev.removedPackages : []).map((p) =>
-        String(p).toLowerCase().trim()
-      )
-    );
-    for (const tpl of POPULAR_APPS_CATALOG) {
-      // A szülő által törölt alkalmazást soha nem tesszük vissza.
-      if (removedPkgs.has(tpl.packageName.toLowerCase().trim())) continue;
-      if (!existingPkgs.has(tpl.packageName)) {
-        const status = dev.id === 'dev-lili' ? tpl.kidStatus : tpl.teenStatus;
-        dev.apps.push({
-          id: `app-${tpl.packageName.split('.').pop()}-${crypto.randomUUID().slice(0, 4)}`,
-          packageName: tpl.packageName,
-          appName: tpl.appName,
-          category: tpl.category,
-          status,
-          dailyLimitMinutes: status === 'limited' ? tpl.dailyLimitMinutes || 30 : 0,
-          usedMinutesToday: 0,
-        });
-        updated = true;
-      }
-    }
-  }
-  return updated;
-}
-
-function loadState(): StoredState {
-  try {
-    if (!fs.existsSync(STATE_FILE)) {
-      const initial = createDefaultState();
-      saveState(initial);
-      return initial;
-    }
-    const raw = fs.readFileSync(STATE_FILE, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<StoredState> & {
-      deviceName?: string;
-    };
-
-    if (!Array.isArray(parsed.devices) || parsed.devices.length === 0) {
-      const defaults = createDefaultState();
-      const migrated: StoredState = {
-        pinHash: parsed.pinHash ?? null,
-        parent: parsed.parent ?? null,
-        apkDownloadUrl: parsed.apkDownloadUrl ?? null,
-        sessionSecret: parsed.sessionSecret,
-        lastUsageDate: parsed.lastUsageDate,
-        devices: defaults.devices,
-      };
-      saveState(migrated);
-      return migrated;
-    }
-
-    const devices = parsed.devices;
-    if (mergeCatalogIntoDevices(devices)) {
-      const merged: StoredState = {
-        pinHash: parsed.pinHash ?? null,
-        parent: parsed.parent ?? null,
-        apkDownloadUrl: parsed.apkDownloadUrl ?? null,
-        sessionSecret: parsed.sessionSecret,
-        lastUsageDate: parsed.lastUsageDate,
-        devices,
-      };
-      saveState(merged);
-      return merged;
-    }
-
+  const saved = await saveFamily(record);
+  if (!saved) {
     return {
-      pinHash: parsed.pinHash ?? null,
-      parent: parsed.parent ?? null,
-      apkDownloadUrl: parsed.apkDownloadUrl ?? null,
-      sessionSecret: parsed.sessionSecret,
-      lastUsageDate: parsed.lastUsageDate,
-      devices,
+      ok: false,
+      status: 503,
+      error: 'Az adatbázis most nem elérhető, a regisztráció nem mentődött el. Próbálja újra!',
     };
-  } catch {
-    return createDefaultState();
   }
+
+  index.families.push(indexEntryFromRecord(record));
+  await saveIndex(index);
+  return { ok: true, family: record };
 }
 
-let localWriteWarned = false;
-
-function saveState(next: StoredState): void {
-  // Szerver nélküli környezetben (Vercel) a fájlrendszer csak olvasható, ezért
-  // a helyi mentés hibája nem állíthatja meg a szervert: ott a felhős tároló ment.
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(STATE_FILE, JSON.stringify(next, null, 2), 'utf-8');
-  } catch (err) {
-    if (!localWriteWarned) {
-      localWriteWarned = true;
-      console.warn(
-        `Helyi mentés nem lehetséges (${err instanceof Error ? err.message : err}).` +
-          (remoteStorageEnabled ? ' A felhős tároló aktív, ez rendben van.' : '')
-      );
-    }
-  }
-  scheduleRemoteBackup();
-}
-
-const state: StoredState = loadState();
-
-
-
-function getSessionSecret(): string {
-  const envSecret = process.env.SESSION_SECRET?.trim();
-  if (envSecret && envSecret.length >= 16) {
-    return envSecret;
-  }
-  if (!state.sessionSecret || state.sessionSecret.length < 32) {
-    state.sessionSecret = crypto.randomBytes(32).toString('hex');
-    saveState(state);
-  }
-  return state.sessionSecret;
-}
-
-function appendDeviceAudit(
-  device: ChildDevice,
-  type: AuditEvent['type'],
-  message: string
-): void {
-  device.auditLog.unshift({
-    id: `evt-${crypto.randomUUID().slice(0, 8)}`,
-    timestamp: Date.now(),
-    type,
-    message,
+export async function setFamilyDisabled(
+  slug: string,
+  disabled: boolean
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const record = await loadFamily(slug);
+  if (!record) return { ok: false, status: 404, error: 'A család nem található.' };
+  record.disabled = disabled;
+  await saveFamily(record);
+  await updateIndex((index) => {
+    const entry = index.families.find((f) => f.slug === record.slug);
+    if (entry) entry.disabled = disabled;
   });
-  if (device.auditLog.length > 40) {
-    device.auditLog.length = 40;
-  }
+  return { ok: true };
 }
+
+export async function deleteFamily(
+  slug: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const clean = normalizeSlug(slug);
+  const index = await loadIndex();
+  const idx = index.families.findIndex((f) => f.slug === clean);
+  if (idx === -1) return { ok: false, status: 404, error: 'A család nem található.' };
+
+  index.families.splice(idx, 1);
+  for (const [code, owner] of Object.entries(index.pairingCodes)) {
+    if (owner === clean) delete index.pairingCodes[code];
+  }
+  await saveIndex(index);
+  await deleteRow(familyRowId(clean));
+  return { ok: true };
+}
+
+/** Egy párosító kódból megkeresi a családot (a gyerek telefonja csak a kódot ismeri). */
+export async function resolveFamilyByPairingCode(
+  rawCode: string
+): Promise<{ family: FamilyRecord; index: FamiliesIndex } | null> {
+  const code = String(rawCode || '').replace(/\D/g, '');
+  if (!code) return null;
+  const index = await loadIndex();
+  const slug = index.pairingCodes[code];
+  if (!slug) return null;
+  const family = await loadFamily(slug);
+  if (!family) return null;
+  return { family, index };
+}
+
+/* ==========================================================================
+ * PIN és munkamenet
+ * ======================================================================== */
 
 function hashPin(pin: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -595,125 +450,189 @@ function verifyPinHash(pin: string, stored: string): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+export function isValidPinFormat(pin: string): boolean {
+  return /^\d{4,8}$/.test(pin);
+}
+
 export function isEnvPinActive(): boolean {
   const val = process.env.PARENT_PIN?.trim() ?? '';
   return /^\d{4,8}$/.test(val);
 }
 
-export function isPinConfigured(): boolean {
-  return Boolean(state.pinHash);
+function safeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf-8');
+  const bufB = Buffer.from(b, 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
-export function getParentProfile(): ParentProfile | null {
-  return state.parent ? { ...state.parent } : null;
-}
-
-export function isValidPinFormat(pin: string): boolean {
-  return /^\d{4,8}$/.test(pin);
-}
-
-export function setupInitialParentAndPin(input: {
-  pin: string;
-  name?: string;
-  email?: string;
-}): { ok: true } | { ok: false; status: number; error: string } {
-  if (state.pinHash) {
-    return {
-      ok: false,
-      status: 409,
-      error: 'A szülői fiók és PIN-kód már regisztrálva van. Lépjen be a PIN-kódjával.',
-    };
-  }
-  if (!isValidPinFormat(input.pin)) {
-    return { ok: false, status: 400, error: 'A PIN-kódnak 4–8 számjegyből kell állnia.' };
-  }
-
-  const cleanName = (input.name || '').trim().slice(0, 60) || 'Szülő';
-  const cleanEmail = (input.email || '').trim().slice(0, 100);
-
-  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    return { ok: false, status: 400, error: 'Kérjük, adjon meg érvényes e-mail címet.' };
-  }
-
-  state.pinHash = hashPin(input.pin);
-  state.parent = {
-    name: cleanName,
-    email: cleanEmail,
-  };
-  if (state.devices[0]) {
-    appendDeviceAudit(
-      state.devices[0],
-      'pin_change',
-      `Szülői fiók regisztrálva (${cleanName}) és PIN-kód beállítva.`
-    );
-  }
-  saveState(state);
-  return { ok: true };
-}
-
-export function verifyParentPin(pin: string): boolean {
-  if (state.pinHash && verifyPinHash(pin, state.pinHash)) {
-    return true;
-  }
-  if (isEnvPinActive()) {
-    const envPin = process.env.PARENT_PIN!.trim();
-    const a = Buffer.from(pin, 'utf-8');
-    const b = Buffer.from(envPin, 'utf-8');
-    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-      return true;
-    }
+/**
+ * Egy család PIN-kódjának ellenőrzése.
+ * A PARENT_PIN környezeti változó CSAK az átköltöztetett, eredeti családnál
+ * érvényes — különben egyetlen PIN nyitná minden család adatait.
+ */
+export function verifyParentPin(family: FamilyRecord, pin: string): boolean {
+  if (family.pinHash && verifyPinHash(pin, family.pinHash)) return true;
+  if (family.legacy === true && isEnvPinActive()) {
+    return safeEquals(pin, process.env.PARENT_PIN!.trim());
   }
   return false;
 }
 
+export function isPinConfigured(family: FamilyRecord): boolean {
+  return Boolean(family.pinHash) || (family.legacy === true && isEnvPinActive());
+}
+
 export function changeParentPin(
+  family: FamilyRecord,
   currentPin: string,
   newPin: string
 ): { ok: true } | { ok: false; status: number; error: string } {
-  if (!verifyParentPin(currentPin)) {
+  if (!verifyParentPin(family, currentPin)) {
     return { ok: false, status: 401, error: 'A jelenlegi PIN-kód hibás.' };
   }
   if (!isValidPinFormat(newPin)) {
     return { ok: false, status: 400, error: 'Az új PIN-kódnak 4–8 számjegyből kell állnia.' };
   }
-  state.pinHash = hashPin(newPin);
-  if (state.devices[0]) {
-    appendDeviceAudit(state.devices[0], 'pin_change', 'A szülői PIN-kód megváltoztatva.');
+  family.pinHash = hashPin(newPin);
+  if (family.devices[0]) {
+    appendDeviceAudit(family.devices[0], 'pin_change', 'A szülői PIN-kód megváltoztatva.');
   }
-  saveState(state);
   return { ok: true };
 }
 
-export function createSessionToken(): string {
-  const payload = Buffer.from(
-    JSON.stringify({
-      role: 'parent',
-      iat: Date.now(),
-      // 30 nap: a szülői oldalt ne kelljen naponta újra PIN-nel megnyitni.
-      exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
-    })
-  ).toString('base64url');
-  const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
-  return `${payload}.${sig}`;
+/**
+ * A régi (egycsaládos) rendszerben a szülő a PIN-t a belépéskor állította be.
+ * Az átköltöztetett családnál ez megmarad; új családnál a regisztráció adja.
+ */
+export function setupInitialParentAndPin(
+  family: FamilyRecord,
+  input: { pin: string; name?: string; email?: string }
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (family.pinHash) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Ehhez a családhoz már tartozik PIN-kód. Lépjen be a PIN-kódjával.',
+    };
+  }
+  if (!isValidPinFormat(input.pin)) {
+    return { ok: false, status: 400, error: 'A PIN-kódnak 4–8 számjegyből kell állnia.' };
+  }
+  const cleanName = (input.name || '').trim().slice(0, 60) || 'Szülő';
+  const cleanEmail = (input.email || '').trim().slice(0, 100);
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { ok: false, status: 400, error: 'Kérjük, adjon meg érvényes e-mail címet.' };
+  }
+  family.pinHash = hashPin(input.pin);
+  family.parent = { name: cleanName, email: cleanEmail };
+  return { ok: true };
 }
 
-export function verifySessionToken(token: string | undefined): boolean {
-  if (!token) return false;
+interface TokenPayload {
+  role: 'parent' | 'admin';
+  fam?: string;
+  iat: number;
+  exp: number;
+}
+
+/**
+ * A munkamenet-jegyek aláírókulcsa. Ha a SESSION_SECRET környezeti változó
+ * meg van adva (min. 16 karakter), azt használjuk — így a jegyek akkor is
+ * érvényesek maradnak, ha a jegyzék sora újraépülne.
+ */
+function sessionSecretOf(index: FamiliesIndex): string {
+  const envSecret = (process.env.SESSION_SECRET || '').trim();
+  return envSecret.length >= 16 ? envSecret : index.sessionSecret;
+}
+
+function signToken(index: FamiliesIndex, payload: TokenPayload): string {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', sessionSecretOf(index))
+    .update(body)
+    .digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function readToken(index: FamiliesIndex, token: string | undefined): TokenPayload | null {
+  if (!token) return null;
   const parts = token.split('.');
-  if (parts.length !== 2) return false;
-  const [payload, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
-  const a = Buffer.from(sig, 'utf-8');
-  const b = Buffer.from(expectedSig, 'utf-8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  const expected = crypto
+    .createHmac('sha256', sessionSecretOf(index))
+    .update(body)
+    .digest('base64url');
+  if (!safeEquals(sig, expected)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
-      role?: string;
-      exp?: number;
-    };
-    return parsed.role === 'parent' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf-8')) as TokenPayload;
+    if (typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) return null;
+    return parsed;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+const PARENT_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const ADMIN_SESSION_MS = 12 * 60 * 60 * 1000;
+
+export function createSessionToken(index: FamiliesIndex, familySlug: string): string {
+  return signToken(index, {
+    role: 'parent',
+    fam: familySlug,
+    iat: Date.now(),
+    exp: Date.now() + PARENT_SESSION_MS,
+  });
+}
+
+/** A munkamenetből visszaadja, melyik család szülője lépett be. */
+export function familySlugFromToken(
+  index: FamiliesIndex,
+  token: string | undefined
+): string | null {
+  const payload = readToken(index, token);
+  if (!payload || payload.role !== 'parent' || typeof payload.fam !== 'string') return null;
+  return payload.fam;
+}
+
+export function isAdminConfigured(): boolean {
+  return (process.env.ADMIN_PASSWORD || '').trim().length >= 6;
+}
+
+export function verifyAdminPassword(password: string): boolean {
+  const expected = (process.env.ADMIN_PASSWORD || '').trim();
+  if (expected.length < 6) return false;
+  return safeEquals(String(password || '').trim(), expected);
+}
+
+export function createAdminToken(index: FamiliesIndex): string {
+  return signToken(index, { role: 'admin', iat: Date.now(), exp: Date.now() + ADMIN_SESSION_MS });
+}
+
+export function isAdminToken(index: FamiliesIndex, token: string | undefined): boolean {
+  const payload = readToken(index, token);
+  return payload?.role === 'admin';
+}
+
+/* ==========================================================================
+ * Napló, napi nullázás, zárolás lejárat
+ * ======================================================================== */
+
+function appendDeviceAudit(
+  device: ChildDevice,
+  type: AuditEvent['type'],
+  message: string
+): void {
+  if (!Array.isArray(device.auditLog)) device.auditLog = [];
+  device.auditLog.unshift({
+    id: `evt-${crypto.randomUUID().slice(0, 8)}`,
+    timestamp: Date.now(),
+    type,
+    message,
+  });
+  if (device.auditLog.length > 40) {
+    device.auditLog.length = 40;
   }
 }
 
@@ -724,32 +643,32 @@ function getLocalDateKey(now = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-function resetCountersIfNewDay(): boolean {
+function resetCountersIfNewDay(family: FamilyRecord): boolean {
   const today = getLocalDateKey();
-  if (!state.lastUsageDate) {
-    state.lastUsageDate = today;
-    saveState(state);
-    return false;
+  if (!family.lastUsageDate) {
+    family.lastUsageDate = today;
+    return true;
   }
-  if (state.lastUsageDate === today) {
-    return false;
-  }
-  state.lastUsageDate = today;
-  for (const device of state.devices) {
+  if (family.lastUsageDate === today) return false;
+  family.lastUsageDate = today;
+  for (const device of family.devices) {
     device.schedule.usedScreenTimeTodayMinutes = 0;
     for (const app of device.apps) {
       app.usedMinutesToday = 0;
     }
-    appendDeviceAudit(device, 'rule_update', `Új nap (${today}) — napi képernyőidő-számlálók automatikusan nullázva.`);
+    appendDeviceAudit(
+      device,
+      'rule_update',
+      `Új nap (${today}) — napi képernyőidő-számlálók automatikusan nullázva.`
+    );
   }
-  saveState(state);
   return true;
 }
 
-export function expireLocksIfNeeded(): boolean {
-  let changed = resetCountersIfNewDay();
+export function expireLocksIfNeeded(family: FamilyRecord): boolean {
+  let changed = resetCountersIfNewDay(family);
   const now = Date.now();
-  for (const device of state.devices) {
+  for (const device of family.devices) {
     if (
       device.remoteLock.isLocked &&
       device.remoteLock.lockUntil !== null &&
@@ -761,9 +680,6 @@ export function expireLocksIfNeeded(): boolean {
       appendDeviceAudit(device, 'unlock', 'Az időzített távoli zárolás automatikusan lejárt.');
       changed = true;
     }
-  }
-  if (changed) {
-    saveState(state);
   }
   return changed;
 }
@@ -778,51 +694,63 @@ function cloneDevice(d: ChildDevice): ChildDevice {
   };
 }
 
-export function getFamilyPolicySnapshot(): FamilyPolicySnapshot {
-  expireLocksIfNeeded();
+export function getFamilyPolicySnapshot(family: FamilyRecord): FamilyPolicySnapshot {
+  expireLocksIfNeeded(family);
   return {
-    parent: getParentProfile(),
-    devices: state.devices.map(cloneDevice),
+    parent: family.parent ? { ...family.parent } : null,
+    devices: family.devices.map(cloneDevice),
     serverTime: Date.now(),
+    family: { slug: family.slug, name: family.name },
   };
 }
 
-export function findDevice(deviceId?: string, pairingCode?: string): ChildDevice | null {
-  expireLocksIfNeeded();
+export function findDevice(
+  family: FamilyRecord,
+  deviceId?: string,
+  pairingCode?: string
+): ChildDevice | null {
+  expireLocksIfNeeded(family);
   if (pairingCode !== undefined) {
-    const cleanCode = pairingCode.replace(/\D/g, '');
+    const cleanCode = String(pairingCode).replace(/\D/g, '');
     if (!cleanCode) return null;
-    return state.devices.find((d) => d.pairingCode === cleanCode) || null;
+    return family.devices.find((d) => d.pairingCode === cleanCode) || null;
   }
   if (deviceId !== undefined) {
     const cleanId = deviceId.trim();
     if (!cleanId) return null;
-    return state.devices.find((d) => d.id === cleanId) || null;
+    return family.devices.find((d) => d.id === cleanId) || null;
   }
   return null;
 }
 
-export function addChildDevice(input: {
-  childName: string;
-  deviceName: string;
-  deviceModel?: string;
-  dailyScreenTimeLimitMinutes?: number;
-}): { ok: true; device: ChildDevice; snapshot: FamilyPolicySnapshot } | { ok: false; error: string } {
-  const childName = input.childName.trim().slice(0, 40);
-  const deviceName = input.deviceName.trim().slice(0, 48);
+/* ==========================================================================
+ * Készülékek
+ * ======================================================================== */
+
+export async function addChildDevice(
+  family: FamilyRecord,
+  input: {
+    childName: string;
+    deviceName: string;
+    deviceModel?: string;
+    dailyScreenTimeLimitMinutes?: number;
+  }
+): Promise<{ ok: true; device: ChildDevice } | { ok: false; error: string }> {
+  const childName = String(input.childName || '').trim().slice(0, 40);
+  const deviceName = String(input.deviceName || '').trim().slice(0, 48);
   const deviceModel = (input.deviceModel || 'Android Készülék').trim().slice(0, 48);
 
   if (childName.length < 1 || deviceName.length < 2) {
-    return {
-      ok: false,
-      error: 'Adja meg a gyerek nevét és a készülék elnevezését.',
-    };
+    return { ok: false, error: 'Adja meg a gyerek nevét és a készülék elnevezését.' };
+  }
+  if (family.devices.length >= 12) {
+    return { ok: false, error: 'Egy családhoz legfeljebb 12 készülék vehető fel.' };
   }
 
-  let code = generatePairingCode();
-  while (state.devices.some((d) => d.pairingCode === code)) {
-    code = generatePairingCode();
-  }
+  // A párosító kódnak GLOBÁLISAN egyedinek kell lennie, hiszen a gyerek
+  // telefonja csak ezt ismeri — ebből kell megtalálni a családot.
+  const index = await loadIndex();
+  const code = generatePairingCode(index);
 
   const limit =
     typeof input.dailyScreenTimeLimitMinutes === 'number' &&
@@ -869,42 +797,51 @@ export function addChildDevice(input: {
     ],
   };
 
-  state.devices.push(newDevice);
-  saveState(state);
-  return { ok: true, device: cloneDevice(newDevice), snapshot: getFamilyPolicySnapshot() };
+  family.devices.push(newDevice);
+  index.pairingCodes[code] = family.slug;
+  await saveFamily(family);
+  const entry = index.families.find((f) => f.slug === family.slug);
+  if (entry) {
+    Object.assign(entry, indexEntryFromRecord(family));
+  } else {
+    index.families.push(indexEntryFromRecord(family));
+  }
+  await saveIndex(index);
+
+  return { ok: true, device: cloneDevice(newDevice) };
 }
 
-export function deleteChildDevice(
+export async function deleteChildDevice(
+  family: FamilyRecord,
   deviceId: string
-): { ok: true; snapshot: FamilyPolicySnapshot } | { ok: false; status: number; error: string } {
-  if (state.devices.length <= 1) {
-    return {
-      ok: false,
-      status: 400,
-      error: 'Legalább egy gyerek készüléknek maradnia kell a fiókban.',
-    };
-  }
-  const idx = state.devices.findIndex((d) => d.id === deviceId);
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const idx = family.devices.findIndex((d) => d.id === deviceId);
   if (idx === -1) {
     return { ok: false, status: 404, error: 'A készülék nem található.' };
   }
-  state.devices.splice(idx, 1);
-  saveState(state);
-  return { ok: true, snapshot: getFamilyPolicySnapshot() };
+  const [removed] = family.devices.splice(idx, 1);
+  await saveFamily(family);
+  await updateIndex((index) => {
+    if (removed?.pairingCode) delete index.pairingCodes[removed.pairingCode];
+    const entry = index.families.find((f) => f.slug === family.slug);
+    if (entry) Object.assign(entry, indexEntryFromRecord(family));
+  });
+  return { ok: true };
 }
 
 export function pairChildDeviceByCode(
+  family: FamilyRecord,
   pairingCode: string,
   deviceModel?: string,
   appVersionCode?: number | null,
   appVersionName?: string | null
-): { ok: true; device: ChildDevice; snapshot: FamilyPolicySnapshot } | { ok: false; error: string } {
-  const clean = pairingCode.replace(/\D/g, '');
-  const device = state.devices.find((d) => d.pairingCode === clean);
+): { ok: true; device: ChildDevice } | { ok: false; error: string } {
+  const clean = String(pairingCode || '').replace(/\D/g, '');
+  const device = family.devices.find((d) => d.pairingCode === clean);
   if (!device) {
     return {
       ok: false,
-      error: 'Érvénytelen párosító kód. Ellenőrizze a szülői felületen látható 6 jegyű kódot.',
+      error: 'Érvénytelen párosító kód. Ellenőrizze a szülői felületen látható kódot.',
     };
   }
   device.paired = true;
@@ -919,14 +856,13 @@ export function pairChildDeviceByCode(
     device.appVersionName = appVersionName.trim().slice(0, 24);
   }
   appendDeviceAudit(device, 'device_sync', `${device.deviceName} sikeresen párosítva (${clean}).`);
-  saveState(state);
-  return { ok: true, device: cloneDevice(device), snapshot: getFamilyPolicySnapshot() };
+  return { ok: true, device: cloneDevice(device) };
 }
 
-/**
- * A mai napra érvényes képernyőidő-keret.
- * Hétvégén (szombat, vasárnap) a külön hétvégi keret, ha be van kapcsolva.
- */
+/* ==========================================================================
+ * Időkorlátok, zárolás, szabályok
+ * ======================================================================== */
+
 export function effectiveDailyLimitMinutes(schedule: ScheduleRule, nowDate = new Date()): number {
   const day = nowDate.getDay(); // 0 = vasárnap, 6 = szombat
   const isWeekend = day === 0 || day === 6;
@@ -956,13 +892,14 @@ export function isTimeInBedtime(schedule: ScheduleRule, nowDate = new Date()): b
 }
 
 export function setRemoteLockForDevice(
+  family: FamilyRecord,
   deviceId: string | 'ALL',
   durationMinutes: number | null,
   reason?: string
-): FamilyPolicySnapshot | null {
+): boolean {
   const targets =
-    deviceId === 'ALL' ? state.devices : state.devices.filter((d) => d.id === deviceId);
-  if (targets.length === 0) return null;
+    deviceId === 'ALL' ? family.devices : family.devices.filter((d) => d.id === deviceId);
+  if (targets.length === 0) return false;
 
   const now = Date.now();
   const cleanDuration =
@@ -978,31 +915,29 @@ export function setRemoteLockForDevice(
       lockUntil: cleanDuration !== null ? now + cleanDuration * 60_000 : null,
       durationMinutes: cleanDuration,
       reason:
-        reason && reason.trim().length > 0
-          ? reason.trim().slice(0, 160)
-          : device.remoteLock.reason,
+        reason && reason.trim().length > 0 ? reason.trim().slice(0, 160) : device.remoteLock.reason,
       defaultLockDurationMinutes:
         cleanDuration !== null ? cleanDuration : device.remoteLock.defaultLockDurationMinutes,
     };
-
-    const label =
+    appendDeviceAudit(
+      device,
+      'lock',
       cleanDuration !== null
         ? `Távoli zárolás aktiválva (${cleanDuration} percre).`
-        : 'Azonnali távoli zárolás aktiválva (kézi feloldásig).';
-    appendDeviceAudit(device, 'lock', label);
+        : 'Azonnali távoli zárolás aktiválva (kézi feloldásig).'
+    );
   }
-
-  saveState(state);
-  return getFamilyPolicySnapshot();
+  return true;
 }
 
 export function clearRemoteLockForDevice(
+  family: FamilyRecord,
   deviceId: string | 'ALL',
   source: 'parent' | 'child_pin' = 'parent'
-): FamilyPolicySnapshot | null {
+): boolean {
   const targets =
-    deviceId === 'ALL' ? state.devices : state.devices.filter((d) => d.id === deviceId);
-  if (targets.length === 0) return null;
+    deviceId === 'ALL' ? family.devices : family.devices.filter((d) => d.id === deviceId);
+  if (targets.length === 0) return false;
 
   for (const device of targets) {
     device.remoteLock = {
@@ -1020,12 +955,11 @@ export function clearRemoteLockForDevice(
         : 'Távoli zárolás feloldva a szülői vezérlőpultból.'
     );
   }
-
-  saveState(state);
-  return getFamilyPolicySnapshot();
+  return true;
 }
 
 export function updateScheduleForDevice(
+  family: FamilyRecord,
   deviceId: string,
   input: {
     childName?: string;
@@ -1042,9 +976,9 @@ export function updateScheduleForDevice(
     emergencyContacts?: Array<{ label?: unknown; phone?: unknown }>;
     allowDialerWhenLocked?: boolean;
   }
-): FamilyPolicySnapshot | null {
-  const device = state.devices.find((d) => d.id === deviceId);
-  if (!device) return null;
+): boolean {
+  const device = family.devices.find((d) => d.id === deviceId);
+  if (!device) return false;
 
   if (typeof input.childName === 'string' && input.childName.trim().length > 0) {
     device.childName = input.childName.trim().slice(0, 40);
@@ -1092,7 +1026,6 @@ export function updateScheduleForDevice(
     device.schedule.emergencyContacts = input.emergencyContacts
       .map((entry) => ({
         label: typeof entry?.label === 'string' ? entry.label.trim().slice(0, 16) : '',
-        // Csak a tárcsázható karaktereket tartjuk meg.
         phone:
           typeof entry?.phone === 'string'
             ? entry.phone.replace(/[^\d+*#]/g, '').slice(0, 20)
@@ -1126,27 +1059,24 @@ export function updateScheduleForDevice(
     'rule_update',
     `Képernyőidő és zárolási beállítások frissítve (napi limit: ${device.schedule.dailyScreenTimeLimitMinutes} perc).`
   );
-  saveState(state);
-  return getFamilyPolicySnapshot();
+  return true;
 }
 
 export function updateAppRuleForDevice(
+  family: FamilyRecord,
   deviceId: string,
   appId: string,
   updates: { status?: AppFilterStatus; dailyLimitMinutes?: number }
-): FamilyPolicySnapshot | null {
-  const device = state.devices.find((d) => d.id === deviceId);
-  if (!device) return null;
+): boolean {
+  const device = family.devices.find((d) => d.id === deviceId);
+  if (!device) return false;
   const target = device.apps.find((a) => a.id === appId);
-  if (!target) return null;
+  if (!target) return false;
 
   if (updates.status && ['allowed', 'blocked', 'limited'].includes(updates.status)) {
     target.status = updates.status;
   }
-  if (
-    typeof updates.dailyLimitMinutes === 'number' &&
-    Number.isFinite(updates.dailyLimitMinutes)
-  ) {
+  if (typeof updates.dailyLimitMinutes === 'number' && Number.isFinite(updates.dailyLimitMinutes)) {
     target.dailyLimitMinutes = Math.max(0, Math.min(480, Math.round(updates.dailyLimitMinutes)));
   }
 
@@ -1157,11 +1087,11 @@ export function updateAppRuleForDevice(
         ? 'Tiltva'
         : `${target.dailyLimitMinutes} perc/nap limit`;
   appendDeviceAudit(device, 'rule_update', `${target.appName} szabály módosítva: ${statusText}.`);
-  saveState(state);
-  return getFamilyPolicySnapshot();
+  return true;
 }
 
 export function addAppRuleForDevice(
+  family: FamilyRecord,
   deviceId: string,
   input: {
     appName: string;
@@ -1170,8 +1100,8 @@ export function addAppRuleForDevice(
     status: AppFilterStatus;
     dailyLimitMinutes: number;
   }
-): { ok: true; snapshot: FamilyPolicySnapshot } | { ok: false; error: string } {
-  const device = state.devices.find((d) => d.id === deviceId);
+): { ok: true } | { ok: false; error: string } {
+  const device = family.devices.find((d) => d.id === deviceId);
   if (!device) {
     return { ok: false, error: 'A kiválasztott gyerek készülék nem található.' };
   }
@@ -1182,16 +1112,12 @@ export function addAppRuleForDevice(
     return { ok: false, error: 'Az alkalmazás neve legalább 2 karakter legyen.' };
   }
   if (!/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/.test(packageName)) {
-    return {
-      ok: false,
-      error: 'Érvénytelen Android csomagnév (pl. com.example.app).',
-    };
+    return { ok: false, error: 'Érvénytelen Android csomagnév (pl. com.example.app).' };
   }
   if (device.apps.some((a) => a.packageName === packageName)) {
     return { ok: false, error: 'Ez az Android csomagnév már szerepel a készülék listájában.' };
   }
 
-  // Ha korábban törölve lett, a kézi hozzáadás feloldja a tiltólistát.
   if (Array.isArray(device.removedPackages)) {
     device.removedPackages = device.removedPackages.filter((p) => p !== packageName);
   }
@@ -1211,20 +1137,19 @@ export function addAppRuleForDevice(
     'rule_update',
     `Új alkalmazás hozzáadva a szűrőhöz: ${appName} (${packageName}).`
   );
-  saveState(state);
-  return { ok: true, snapshot: getFamilyPolicySnapshot() };
+  return { ok: true };
 }
 
 export function deleteAppRuleForDevice(
+  family: FamilyRecord,
   deviceId: string,
   appId: string
-): FamilyPolicySnapshot | null {
-  const device = state.devices.find((d) => d.id === deviceId);
-  if (!device) return null;
+): boolean {
+  const device = family.devices.find((d) => d.id === deviceId);
+  if (!device) return false;
   const idx = device.apps.findIndex((a) => a.id === appId);
-  if (idx === -1) return null;
+  if (idx === -1) return false;
   const [removed] = device.apps.splice(idx, 1);
-  // Jegyezzük meg, hogy a szülő törölte: az alapértelmezett lista ne tegye vissza.
   const pkg = removed.packageName.toLowerCase().trim();
   if (!Array.isArray(device.removedPackages)) {
     device.removedPackages = [];
@@ -1233,24 +1158,34 @@ export function deleteAppRuleForDevice(
     device.removedPackages.push(pkg);
   }
   appendDeviceAudit(device, 'rule_update', `${removed.appName} eltávolítva a listából.`);
-  saveState(state);
-  return getFamilyPolicySnapshot();
+  return true;
 }
 
+export function resetDailyUsageCounters(family: FamilyRecord, deviceId: string): boolean {
+  const device = family.devices.find((d) => d.id === deviceId);
+  if (!device) return false;
+  device.schedule.usedScreenTimeTodayMinutes = 0;
+  for (const app of device.apps) {
+    app.usedMinutesToday = 0;
+  }
+  appendDeviceAudit(device, 'rule_update', 'Napi képernyőidő-számlálók nullázva.');
+  return true;
+}
+
+/* ==========================================================================
+ * A gyerek telefonjának jelzése (heartbeat)
+ * ======================================================================== */
+
 export function recordChildHeartbeat(
+  family: FamilyRecord,
   deviceId?: string,
   pairingCode?: string,
   minutesIncrement = 0,
   packageName?: string,
   appVersionCode?: number | null,
   appVersionName?: string | null
-): {
-  allowed: boolean;
-  blockReason: string | null;
-  device: ChildDevice;
-  snapshot: FamilyPolicySnapshot;
-} | null {
-  const device = findDevice(deviceId, pairingCode);
+): { allowed: boolean; blockReason: string | null; device: ChildDevice } | null {
+  const device = findDevice(family, deviceId, pairingCode);
   if (!device) return null;
 
   device.paired = true;
@@ -1262,34 +1197,24 @@ export function recordChildHeartbeat(
     device.appVersionName = appVersionName.trim().slice(0, 24);
   }
 
+  const block = (reason: string) => ({
+    allowed: false,
+    blockReason: reason,
+    device: cloneDevice(device),
+  });
+
   if (device.remoteLock.isLocked) {
-    saveState(state);
-    return {
-      allowed: false,
-      blockReason: device.remoteLock.reason,
-      device: cloneDevice(device),
-      snapshot: getFamilyPolicySnapshot(),
-    };
+    return block(device.remoteLock.reason);
   }
 
   if (isTimeInBedtime(device.schedule)) {
-    saveState(state);
-    return {
-      allowed: false,
-      blockReason: `Esti pihenőidő aktív (${device.schedule.bedtimeStart} – ${device.schedule.bedtimeEnd}).`,
-      device: cloneDevice(device),
-      snapshot: getFamilyPolicySnapshot(),
-    };
+    return block(
+      `Esti pihenőidő aktív (${device.schedule.bedtimeStart} – ${device.schedule.bedtimeEnd}).`
+    );
   }
 
   if (device.schedule.usedScreenTimeTodayMinutes >= effectiveDailyLimitMinutes(device.schedule)) {
-    saveState(state);
-    return {
-      allowed: false,
-      blockReason: 'A napi képernyőidő-keret elfogyott.',
-      device: cloneDevice(device),
-      snapshot: getFamilyPolicySnapshot(),
-    };
+    return block('A napi képernyőidő-keret elfogyott.');
   }
 
   if (packageName) {
@@ -1301,7 +1226,9 @@ export function recordChildHeartbeat(
       aliases.add('com.zhiliaoapp.musically');
     }
     if (pkgLower === 'com.instagram.lite') aliases.add('com.instagram.android');
-    if (pkgLower === 'com.google.android.apps.youtube.kids') aliases.add('com.google.android.youtube');
+    if (pkgLower === 'com.google.android.apps.youtube.kids') {
+      aliases.add('com.google.android.youtube');
+    }
 
     const app = device.apps.find((a) => aliases.has(a.packageName.toLowerCase()));
     if (app) {
@@ -1311,13 +1238,7 @@ export function recordChildHeartbeat(
           'app_blocked',
           `${app.appName} indítása megakadályozva (tiltott alkalmazás).`
         );
-        saveState(state);
-        return {
-          allowed: false,
-          blockReason: `A szülő letiltotta a(z) ${app.appName} alkalmazást.`,
-          device: cloneDevice(device),
-          snapshot: getFamilyPolicySnapshot(),
-        };
+        return block(`A szülő letiltotta a(z) ${app.appName} alkalmazást.`);
       }
       if (app.status === 'limited' && app.usedMinutesToday >= app.dailyLimitMinutes) {
         appendDeviceAudit(
@@ -1325,13 +1246,7 @@ export function recordChildHeartbeat(
           'app_blocked',
           `${app.appName} napi időkorlátja (${app.dailyLimitMinutes} perc) lejárt.`
         );
-        saveState(state);
-        return {
-          allowed: false,
-          blockReason: `A(z) ${app.appName} napi ${app.dailyLimitMinutes} perces limitje elfogyott.`,
-          device: cloneDevice(device),
-          snapshot: getFamilyPolicySnapshot(),
-        };
+        return block(`A(z) ${app.appName} napi ${app.dailyLimitMinutes} perces limitje elfogyott.`);
       }
       if (minutesIncrement > 0) {
         app.usedMinutesToday = Math.min(1440, app.usedMinutesToday + minutesIncrement);
@@ -1346,13 +1261,7 @@ export function recordChildHeartbeat(
           'app_blocked',
           `${app.appName} napi időkorlátja (${app.dailyLimitMinutes} perc) lejárt.`
         );
-        saveState(state);
-        return {
-          allowed: false,
-          blockReason: `A(z) ${app.appName} napi ${app.dailyLimitMinutes} perces limitje elfogyott.`,
-          device: cloneDevice(device),
-          snapshot: getFamilyPolicySnapshot(),
-        };
+        return block(`A(z) ${app.appName} napi ${app.dailyLimitMinutes} perces limitje elfogyott.`);
       }
     }
   }
@@ -1365,35 +1274,80 @@ export function recordChildHeartbeat(
   }
 
   if (device.schedule.usedScreenTimeTodayMinutes >= effectiveDailyLimitMinutes(device.schedule)) {
-    saveState(state);
-    return {
-      allowed: false,
-      blockReason: 'A napi képernyőidő-keret elfogyott.',
-      device: cloneDevice(device),
-      snapshot: getFamilyPolicySnapshot(),
-    };
+    return block('A napi képernyőidő-keret elfogyott.');
   }
 
-  saveState(state);
-  return {
-    allowed: true,
-    blockReason: null,
-    device: cloneDevice(device),
-    snapshot: getFamilyPolicySnapshot(),
+  return { allowed: true, blockReason: null, device: cloneDevice(device) };
+}
+
+/* ==========================================================================
+ * Hibabejelentések
+ * ======================================================================== */
+
+const MAX_BUG_REPORTS_IN_INDEX = 300;
+
+export function bugReportRowId(id: string): string {
+  return `bugreport-${id}`;
+}
+
+export async function saveBugReport(input: {
+  family: FamilyRecord;
+  message: string;
+  screenshot: string | null;
+  diagnostics: Record<string, unknown>;
+  emailStatus: 'sent' | 'pending' | 'failed';
+}): Promise<BugReportRecord> {
+  const id = crypto.randomUUID();
+  const message = String(input.message || '').trim().slice(0, 4000);
+  const record: BugReportRecord = {
+    id,
+    createdAt: Date.now(),
+    familySlug: input.family.slug,
+    familyName: input.family.name,
+    summary: message.replace(/\s+/g, ' ').slice(0, 140),
+    hasScreenshot: Boolean(input.screenshot),
+    emailStatus: input.emailStatus,
+    message,
+    screenshot: input.screenshot,
+    diagnostics: input.diagnostics,
   };
+  await writeRow(bugReportRowId(id), record);
+  await updateIndex((index) => {
+    index.bugReports.unshift({
+      id: record.id,
+      createdAt: record.createdAt,
+      familySlug: record.familySlug,
+      familyName: record.familyName,
+      summary: record.summary,
+      hasScreenshot: record.hasScreenshot,
+      emailStatus: record.emailStatus,
+    });
+    if (index.bugReports.length > MAX_BUG_REPORTS_IN_INDEX) {
+      index.bugReports.length = MAX_BUG_REPORTS_IN_INDEX;
+    }
+  });
+  return record;
 }
 
-export function resetDailyUsageCounters(deviceId: string): FamilyPolicySnapshot | null {
-  const device = state.devices.find((d) => d.id === deviceId);
-  if (!device) return null;
-  device.schedule.usedScreenTimeTodayMinutes = 0;
-  for (const app of device.apps) {
-    app.usedMinutesToday = 0;
-  }
-  appendDeviceAudit(device, 'rule_update', 'Napi képernyőidő-számlálók nullázva.');
-  saveState(state);
-  return getFamilyPolicySnapshot();
+export async function loadBugReport(id: string): Promise<BugReportRecord | null> {
+  const clean = String(id || '').replace(/[^a-zA-Z0-9-]/g, '');
+  if (!clean) return null;
+  return readRow<BugReportRecord>(bugReportRowId(clean));
 }
+
+export async function deleteBugReport(id: string): Promise<boolean> {
+  const clean = String(id || '').replace(/[^a-zA-Z0-9-]/g, '');
+  if (!clean) return false;
+  await deleteRow(bugReportRowId(clean));
+  await updateIndex((index) => {
+    index.bugReports = index.bugReports.filter((r) => r.id !== clean);
+  });
+  return true;
+}
+
+/* ==========================================================================
+ * APK letöltési link
+ * ======================================================================== */
 
 function normalizeHttpUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -1415,25 +1369,4 @@ export const DEFAULT_APK_DOWNLOAD_URL =
 
 export function getApkDownloadUrl(): string {
   return normalizeHttpUrl(process.env.PUBLIC_APK_URL) || DEFAULT_APK_DOWNLOAD_URL;
-}
-
-export function setApkDownloadUrl(
-  rawUrl: string | null
-): { ok: true; apkDownloadUrl: string | null } | { ok: false; error: string } {
-  const trimmed = (rawUrl || '').trim();
-  if (!trimmed) {
-    state.apkDownloadUrl = null;
-    saveState(state);
-    return { ok: true, apkDownloadUrl: getApkDownloadUrl() };
-  }
-  const normalized = normalizeHttpUrl(trimmed);
-  if (!normalized) {
-    return {
-      ok: false,
-      error: 'Kérjük, érvényes http:// vagy https:// kezdetű letöltési linket adjon meg.',
-    };
-  }
-  state.apkDownloadUrl = normalized;
-  saveState(state);
-  return { ok: true, apkDownloadUrl: normalized };
 }

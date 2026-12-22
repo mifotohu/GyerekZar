@@ -152,7 +152,12 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
     setBlockBanner(null);
     setBusy(true);
     try {
-      const result = await childDeviceTickApi(device.id, simulateMinutes, app.packageName);
+      const result = await childDeviceTickApi(
+        device.id,
+        simulateMinutes,
+        app.packageName,
+        device.pairingCode
+      );
       onFamilyChange(mergeSnapshot(result.snapshot));
       if (!result.allowed) {
         setActiveApp(null);
@@ -173,7 +178,7 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
     setUnlockError(null);
     setBusy(true);
     try {
-      const res = await childPinUnlockApi(device.id, unlockPin);
+      const res = await childPinUnlockApi(device.id, unlockPin, device.pairingCode);
       onFamilyChange(mergeSnapshot(res.snapshot));
       setUnlockPin('');
       setBlockBanner(null);
@@ -248,10 +253,10 @@ export const ChildDeviceView: React.FC<ChildDeviceViewProps> = ({
             <input
               type="text"
               inputMode="numeric"
-              maxLength={6}
+              maxLength={8}
               value={pairingInput}
               onChange={(e) => setPairingInput(e.target.value.replace(/\D/g, ''))}
-              placeholder="6 jegyű összekapcsoló kód..."
+              placeholder="Párosító kód (6-8 számjegy)..."
               className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono tabular-nums border border-slate-200 rounded-lg"
             />
           </div>

@@ -248,7 +248,7 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-500">
-                  6 jegyű kód ({device.childName})
+                  Párosító kód ({device.childName})
                 </span>
                 <button
                   type="button"
@@ -269,7 +269,7 @@ export const AndroidApkExportPanel: React.FC<AndroidApkExportPanelProps> = ({
             </div>
           ) : (
             <div className="flex items-center text-sm text-slate-500">
-              A 6 jegyű összekapcsoló kód belépés után látszik a szülői felületen.
+              A párosító kód belépés után látszik a szülői felületen.
             </div>
           )}
         </div>

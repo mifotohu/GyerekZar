@@ -47,7 +47,7 @@ Lépések a gyerek telefonján:
 3. Az "Aktív szerver" sorban ellenőrizd, hogy ez a cím szerepel-e:
    ${params.serverUrl}
    (Ha más cím látszik, koppints a "Szervercím módosítása" gombra, és másold be a fenti címet.)
-4. Írd be a szülői felületről leolvasott 6 jegyű összekapcsoló kódot.
+4. Írd be a szülői felületről leolvasott összekapcsoló kódot (6-8 számjegy).
 5. Koppints az "Összekapcsolás" gombra. Sikeres kapcsolódáskor az app kiírja a gyerek telefonjának nevét.
 
 

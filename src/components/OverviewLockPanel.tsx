@@ -147,7 +147,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
               <p className="text-sm text-slate-600 leading-relaxed">
                 {isPrivateDevHost
                   ? 'Előbb tegye közzé az appot a jobb felső Publish gombbal, majd nyissa meg a publikus címet, és ott végezze el a párosítást.'
-                  : 'Ez a telefon még nincs összekapcsolva. Nyissa meg rajta a GyerekZár appot, és adja meg a lenti 6 jegyű kódot (ha kell, a kapcsolódási címet is).'}
+                  : 'Ez a telefon még nincs összekapcsolva. Nyissa meg rajta a GyerekZár appot, és adja meg a lenti párosító kódot (ha kell, a kapcsolódási címet is).'}
               </p>
             </div>
             <button
@@ -162,7 +162,7 @@ export const OverviewLockPanel: React.FC<OverviewLockPanelProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>6 jegyű kód ({device.childName})</span>
+                <span>Párosító kód ({device.childName})</span>
                 <button
                   type="button"
                   onClick={() => copyValue('code', device.pairingCode)}

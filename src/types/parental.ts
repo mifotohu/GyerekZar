@@ -84,9 +84,72 @@ export interface FamilyPolicySnapshot {
   parent: ParentProfile | null;
   devices: ChildDevice[];
   serverTime: number;
+  /** Melyik családé ez az állapot (többcsaládos működés). */
+  family?: FamilyBrief | null;
+}
+
+/** Egy család rövid azonosítása: a link vége és a neve. */
+export interface FamilyBrief {
+  slug: string;
+  name: string;
+  disabled?: boolean;
+}
+
+/** A /cs/<slug> oldal betöltéséhez szükséges nyilvános adatok. */
+export interface FamilyPublicInfo {
+  slug: string;
+  name: string;
+  parentName: string;
+  pinConfigured: boolean;
+  disabled: boolean;
+}
+
+/** Egy új család regisztrációjának eredménye. */
+export interface FamilyRegistrationResult {
+  slug: string;
+  name: string;
+  familyUrl: string;
+  token: string;
+}
+
+/** Egy sor az admin oldal család-listájában. */
+export interface AdminFamilyRow {
+  slug: string;
+  name: string;
+  parentName: string;
+  email: string;
+  createdAt: number;
+  disabled?: boolean;
+  legacy?: boolean;
+  deviceCount: number;
+  lastHeartbeatAt: number | null;
+}
+
+/** Hibabejelentés az admin listában. */
+export interface BugReportSummary {
+  id: string;
+  createdAt: number;
+  familySlug: string;
+  familyName: string;
+  summary: string;
+  hasScreenshot: boolean;
+  emailStatus: 'sent' | 'pending' | 'failed';
+}
+
+export interface BugReportRecord extends BugReportSummary {
+  message: string;
+  screenshot: string | null;
+  diagnostics: Record<string, unknown>;
 }
 
 export interface AuthStatusResponse {
+  /** Igaz: a szerver a többcsaládos változatot futtatja. */
+  multiFamily?: boolean;
+  /** Be van-e állítva admin jelszó a szerveren. */
+  adminConfigured?: boolean;
+  familyCount?: number;
+  /** A kért (vagy a munkamenethez tartozó) család. */
+  family?: FamilyBrief | null;
   pinConfigured: boolean;
   usingEnvOverride: boolean;
   authenticated: boolean;

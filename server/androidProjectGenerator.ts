@@ -16,10 +16,10 @@ export const ANDROID_APK_VERSION = {
   // FONTOS: a versionName az, amit a felhasználó lát (1.0, 1.1, 1.2 ...),
   // a versionCode viszont CSAK NŐHET, különben az Android nem engedi a frissítést.
   // Új kiadásnál: versionCode +1, versionName +0.1.
-  versionCode: 20,
-  versionName: '1.1',
+  versionCode: 21,
+  versionName: '1.2',
   notes:
-    'Biztonsági javítás: a hívás utáni türelmi idő már csak a telefonálásra szól, a zárolás azonnal visszaáll, ha a gyerek kilép a tárcsázóból, és a kikerült zárolás a képernyőt is újra lezárja. Korábbról: törölt alkalmazás nem kerül vissza a listába. A zárolóképernyő a tableten is a teljes kijelzőt fedi. Új, egyszerűbb verziószámozás. Korábbról: zárolás alatt is lehet telefonálni: a szülő által megadott számok gombként jelennek meg a zárolóképernyőn, és engedélyezhető a telefonáló alkalmazás is. A zárolóképernyő mostantól a teljes kijelzőt fedi (tableten sem marad rés alul). Korábbról: frissítés egy koppintással: az app maga tölti le és indítja a telepítést, böngésző nélkül. Korábbról: őrszem: ha a rendszer leállítja a háttérfigyelést (akkumulátor-kímélés, app bezárása), 15 percenként magától visszaindul. Korábbról: frissítés után az app magától újraindítja a háttérfigyelést, így a képernyőidő mérése és a zárolás nem áll le. Korábbról: megbízhatóbb zárolás: a hívásfelismerés már nem kapcsolhatja ki véletlenül a zárolást, és a zárolóképernyő akkor is újra megjelenik, ha korábban eltűnt. Új diagnosztikai sor a főképernyőn. Korábbról: a szülői szerver címe be van égetve az appba. Korábbról: takarékosabb kapcsolat: kikapcsolt képernyőnél ritkábban kérdezi a szervert (az időkorlát és a tiltás offline is működik). Korábbról: telefonálás mindig engedélyezett (zárolás és esti pihenőidő alatt is), nincs többé dupla figyelmeztetés (csak a piros csík), megszűnt a villogás zárolás közben, a zároló képernyőn nincs PIN-gomb, és beállítható külön hétvégi képernyőidő-keret.',
+    'Tobbcsalados valtozat: a szuloi oldal mostantol tobb csaladot szolgal ki, mindegyiknek sajat linkje es PIN-kodja van. A parosito kod 6-8 szamjegy lehet (a korabbi 6 jegyu kodok valtozatlanul mukodnek). A telefon mar nem probalkozik allando kapcsolattal (WebSocket), csak rendszeres lekerdezessel - kevesebb halozati forgalom. Korabbrol: biztonsagi javitas a zarolas kikeruleseig, torolt alkalmazas nem kerul vissza a listaba, teljes kepernyos zarolas tableten is, zarolas alatt is lehet telefonalni a szulo altal megadott szamokra, frissites egy koppintassal, orszem a hatterfigyeleshez.',
 };
 
 export function generateAndroidProjectFiles(rawServerUrl: string): AndroidFileEntry[] {
@@ -1102,9 +1102,18 @@ class RemoteSyncService : Service() {
         }
     }
 
+    /**
+     * A szülői oldal szerver nélküli tárhelyen fut (Vercel), ahol nincs
+     * WebSocket. Ezért nem próbálkozunk állandó kapcsolattal: a szabályokat a
+     * rendszeres lekérdezés (heartbeat) hozza. Így kevesebb a hálózati
+     * forgalom és az akkumulátor-használat.
+     */
+    private val useWebSocket = false
+
     private fun connectWebSocket() {
+        if (!useWebSocket) return
         val code = PolicyRepository.getPairingCode(this)?.trim().orEmpty()
-        if (code.length != 6) {
+        if (code.length < 6 || code.length > 8) {
             return
         }
         val myGen = ++wsGeneration
@@ -2452,8 +2461,8 @@ fun GyerekZarHomeScreen(
     suspend fun performPairAndSync(code: String, url: String) {
         val cleanCode = code.filter { it.isDigit() }
         val normalizedOrigin = PolicyRepository.normalizeServerOrigin(url)
-        if (cleanCode.length != 6) {
-            errorMsg = "A párosító kódnak pontosan 6 számjegyből kell állnia."
+        if (cleanCode.length < 6 || cleanCode.length > 8) {
+            errorMsg = "A párosító kód 6-8 számjegyből áll. Másold be pontosan a szülői oldalon látható kódot!"
             return
         }
         if (normalizedOrigin == null) {
@@ -2505,7 +2514,7 @@ fun GyerekZarHomeScreen(
                     if (!resp.isSuccessful) {
                         val errText = runCatching { JSONObject(raw).optString("error") }.getOrNull()
                         throw IllegalStateException(
-                            if (!errText.isNullOrBlank()) errText else "Nem sikerült a kapcsolódás (HTTP \${resp.code}). Ellenőrizd a szervercímet és a 6 jegyű kódot!"
+                            if (!errText.isNullOrBlank()) errText else "Nem sikerült a kapcsolódás (HTTP \${resp.code}). Ellenőrizd a szervercímet és a párosító kódot!"
                         )
                     }
                     if (!raw.trimStart().startsWith("{")) {
@@ -2653,8 +2662,8 @@ fun GyerekZarHomeScreen(
 
                     OutlinedTextField(
                         value = pairingCode,
-                        onValueChange = { pairingCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                        label = { Text("6 jegyű párosító kód (a szülői oldalról)") },
+                        onValueChange = { pairingCode = it.filter { ch -> ch.isDigit() }.take(8) },
+                        label = { Text("Párosító kód (6-8 számjegy, a szülői oldalról)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3122,11 +3131,11 @@ Ez a projekt egy teljes, Google Play Services és Google Cloud függőségtől m
 
 ## 2. Telepítés és Párosítás több gyerek telefonjára (Play Store nélkül)
 
-1. A szülői webes felületen regisztrálj egy saját PIN-kódot, majd vedd fel minden gyereked telefonját az **Új gyerek telefon** gombbal. Mindegyik gyerek telefon kap egy egyedi **6 jegyű összekapcsoló kódot** (pl. \`482910\`).
+1. A szülői webes felületen regisztrálj egy saját PIN-kódot, majd vedd fel minden gyereked telefonját az **Új gyerek telefon** gombbal. Mindegyik gyerek telefon kap egy egyedi **összekapcsoló kódot** (6-8 számjegy).
 2. Nyisd meg a kész \`gyerekzar.apk\` fájlt a gyerek telefonján, és engedélyezd az **Ismeretlen alkalmazások telepítését**.
 3. Nyisd meg a **GyerekZár** alkalmazást a gyerek telefonján:
    - Állíts be helyi szülői PIN-kódot a telefonon.
-   - Írd be a szülői felületről leolvasott **6 jegyű kódot**, majd koppints az **Összekapcsolás** gombra.
+   - Írd be a szülői felületről leolvasott **párosító kódot**, majd koppints az **Összekapcsolás** gombra.
    - Engedélyezd a **4 rendszerjogosultságot** (Megjelenítés más appok felett, Alkalmazásfigyelő / Kisegítő lehetőségek, Eszközadminisztrátor, Használati adatok hozzáférés) és ajánlottként az **Akkumulátor: Korlátlan** módot.
 `,
     },

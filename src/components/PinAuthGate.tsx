@@ -5,6 +5,9 @@ import { loginWithPinApi, setupInitialPinApi } from '../lib/api';
 import { AndroidApkExportPanel } from './AndroidApkExportPanel';
 
 interface PinAuthGateProps {
+  /** Melyik család oldalán vagyunk (a /cs/<slug> link vége). */
+  familySlug: string;
+  familyName: string;
   pinConfigured: boolean;
   usingEnvOverride: boolean;
   parentProfile: ParentProfile | null;
@@ -14,6 +17,8 @@ interface PinAuthGateProps {
 }
 
 export const PinAuthGate: React.FC<PinAuthGateProps> = ({
+  familySlug,
+  familyName,
   pinConfigured,
   usingEnvOverride,
   parentProfile,
@@ -68,8 +73,8 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
     try {
       const result =
         authMode === 'login'
-          ? await loginWithPinApi(pin)
-          : await setupInitialPinApi({ pin, name });
+          ? await loginWithPinApi(familySlug, pin)
+          : await setupInitialPinApi({ family: familySlug, pin, name });
       onAuthenticated(result.token);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Hibás PIN-kód vagy hálózati hiba.');
@@ -148,6 +153,9 @@ export const PinAuthGate: React.FC<PinAuthGateProps> = ({
         <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
           <div className="max-w-sm w-full bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
             <div className="space-y-1 text-center">
+              <div className="text-xs font-semibold uppercase tracking-wide text-blue-700">
+                {familyName}
+              </div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">
                 {authMode === 'login' ? 'Szülői belépés' : 'Első beállítás'}
               </h1>
